@@ -198,49 +198,146 @@ export async function issueInvoiceForTenancyPeriod({
 }
 
 /**
- * Generate any tenancy invoices that are due today. A tenancy is "due"
- * when today's date-of-month matches its `invoice_day_of_month` and no
- * invoice exists yet for the current period.
+ * Enumerate every period from `startYm` (inclusive) to `endYm`
+ * (inclusive). Returns an array of `"YYYY-MM"` strings. Used by the
+ * backfill logic below so we don't miss any months when a cron run is
+ * skipped.
+ */
+function periodsBetween(startYm, endYm) {
+	const [sy, sm] = startYm.split("-").map(Number);
+	const [ey, em] = endYm.split("-").map(Number);
+	const out = [];
+	let y = sy;
+	let m = sm;
+	// Guard against inverted ranges (start > end): return empty.
+	while (y < ey || (y === ey && m <= em)) {
+		out.push(`${y}-${pad(m)}`);
+		m += 1;
+		if (m > 12) {
+			m = 1;
+			y += 1;
+		}
+	}
+	return out;
+}
+
+/**
+ * Generate every tenancy invoice that SHOULD exist by today but
+ * doesn't. For each active tenancy, walk every period from its
+ * `starts_on` to the current period. For each period, work out the
+ * invoice date (`period_first + invoice_day_of_month - 1`). If today
+ * is on or past that date AND no invoice exists for the pair yet,
+ * issue it now.
  *
- * Idempotent per (tenancy, period).
+ * This design is idempotent (per-(tenancy,period) existence check
+ * before creating) and self-healing (a missed cron run on day 1 gets
+ * caught up the next time the cron fires). The previous "if today's
+ * date == invoice_day_of_month" gate meant that any missed day-1 run
+ * silently skipped the entire month, with no recovery — this fixes
+ * that class of bug.
+ *
+ * Runs regardless of `today`'s date-of-month; still safe to call
+ * daily.
  */
 export async function issueTenancyInvoicesForToday(venueId, today = new Date()) {
-	const dayOfMonth = today.getUTCDate();
-	const periodYm = periodYmFor(today);
+	const todayYm = periodYmFor(today);
 	const results = [];
 
 	const tenancies = await listActiveTenancies(venueId);
 	const rackRatesByRoomId = await listRoomRackHourlyRates(venueId);
 
+	// Pull every tenancy_invoice for this venue in one round-trip so
+	// the per-period existence check is a Map lookup, not a query
+	// per (tenancy, period) pair.
+	const { tenancy_invoice } = await import("@/db/schema/entities/tenancy.js");
+	const { and, eq, isNull, inArray } = await import("drizzle-orm");
+	const tenancyIds = tenancies.map((t) => t.id);
+	const existing = tenancyIds.length
+		? await db
+				.select({
+					tenancy_id: tenancy_invoice.tenancy_id,
+					period_ym: tenancy_invoice.period_ym,
+				})
+				.from(tenancy_invoice)
+				.where(
+					and(
+						eq(tenancy_invoice.venue_id, venueId),
+						inArray(tenancy_invoice.tenancy_id, tenancyIds),
+						isNull(tenancy_invoice.deletedAt),
+					),
+				)
+		: [];
+	const existingKey = new Set(
+		existing.map((r) => `${r.tenancy_id}|${r.period_ym}`),
+	);
+
 	for (const t of tenancies) {
-		if (t.invoice_day_of_month !== dayOfMonth) continue;
-		try {
-			const result = await issueInvoiceForTenancyPeriod({
-				tenancy: t,
-				periodYm,
-				rackRatesByRoomId,
-				issuedAt: today,
-				attemptAutoBill: true,
-			});
-			results.push({
-				tenancy_id: t.id,
-				period: periodYm,
-				invoice_id: result.invoice.id,
-				total_cents: result.total_cents,
-				lines: result.lines,
-				sessions: result.sessions,
-				charge: result.charge,
-				charge_error: result.charge_error,
-			});
-		} catch (err) {
-			if (err?.code) {
-				results.push({ tenancy_id: t.id, period: periodYm, skipped: err.code });
-			} else {
+		// Where does this tenancy's billing start? Prefer starts_on
+		// (the agreed lease start); fall back to today if the field
+		// is null (shouldn't happen, but keeps the loop tight).
+		const startYm = t.starts_on
+			? `${new Date(t.starts_on).getUTCFullYear()}-${pad(
+					new Date(t.starts_on).getUTCMonth() + 1,
+				)}`
+			: todayYm;
+		const endYm = t.ends_on
+			? // Cap at the earlier of today or the lease end so we don't
+				// issue invoices for months beyond the lease.
+				(() => {
+					const e = new Date(t.ends_on);
+					const eYm = `${e.getUTCFullYear()}-${pad(e.getUTCMonth() + 1)}`;
+					return eYm < todayYm ? eYm : todayYm;
+				})()
+			: todayYm;
+
+		const periods = periodsBetween(startYm, endYm);
+		for (const periodYm of periods) {
+			if (existingKey.has(`${t.id}|${periodYm}`)) continue;
+			// Has the invoice_day for this period already passed
+			// (or is it today)? Compare as calendar dates in UTC.
+			const [py, pm] = periodYm.split("-").map(Number);
+			const invoiceDayThisPeriod = new Date(
+				Date.UTC(py, pm - 1, t.invoice_day_of_month),
+			);
+			// Compare at day granularity — a run at 00:15 UTC on the 1st
+			// should count as "on or after the 1st".
+			const todayDay = new Date(
+				Date.UTC(
+					today.getUTCFullYear(),
+					today.getUTCMonth(),
+					today.getUTCDate(),
+				),
+			);
+			if (invoiceDayThisPeriod > todayDay) continue;
+
+			try {
+				const result = await issueInvoiceForTenancyPeriod({
+					tenancy: t,
+					periodYm,
+					rackRatesByRoomId,
+					issuedAt: today,
+					attemptAutoBill: true,
+				});
 				results.push({
 					tenancy_id: t.id,
 					period: periodYm,
-					error: err?.message || String(err),
+					invoice_id: result.invoice.id,
+					total_cents: result.total_cents,
+					lines: result.lines,
+					sessions: result.sessions,
+					charge: result.charge,
+					charge_error: result.charge_error,
 				});
+			} catch (err) {
+				if (err?.code) {
+					results.push({ tenancy_id: t.id, period: periodYm, skipped: err.code });
+				} else {
+					results.push({
+						tenancy_id: t.id,
+						period: periodYm,
+						error: err?.message || String(err),
+					});
+				}
 			}
 		}
 	}
