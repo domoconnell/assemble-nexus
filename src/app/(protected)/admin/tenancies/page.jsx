@@ -107,20 +107,20 @@ function TenancyGroup({ title, rows, muted }) {
 							className={`flex items-baseline justify-between gap-4 px-4 py-3 hover:bg-accent/40 transition ${muted ? "opacity-70" : ""}`}
 						>
 							<div className="min-w-0 flex-1">
-								<div className="flex items-baseline gap-2 flex-wrap">
+								<div className="flex items-center gap-2 flex-wrap">
 									<span className="text-sm font-medium truncate">
 										{t.label || t.organisation_name || "(unnamed)"}
 									</span>
-									{t.agreement_signed_at && (
-										<span className="text-[10px] uppercase tracking-[0.18em] text-primary">
-											signed
-										</span>
-									)}
-									{t.org_direct_debit_ready_at && (
-										<span className="text-[10px] uppercase tracking-[0.18em] text-primary">
-											DD ready
-										</span>
-									)}
+									<StatusPill
+										ok={!!t.agreement_signed_at}
+										okLabel="Agreement signed"
+										warnLabel="Agreement not signed"
+									/>
+									<StatusPill
+										ok={!!t.org_direct_debit_ready_at}
+										okLabel="DD ready"
+										warnLabel="DD not set up"
+									/>
 								</div>
 								<div className="text-xs text-muted-foreground mt-0.5">
 									{t.organisation_name ?? "-"} · {linesSummary(t)}
@@ -147,5 +147,20 @@ function TenancyGroup({ title, rows, muted }) {
 				))}
 			</ul>
 		</section>
+	);
+}
+
+function StatusPill({ ok, okLabel, warnLabel }) {
+	return (
+		<span
+			className={
+				"inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] " +
+				(ok
+					? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+					: "bg-amber-500/15 text-amber-800 dark:text-amber-300")
+			}
+		>
+			{ok ? okLabel : warnLabel}
+		</span>
 	);
 }

@@ -1,4 +1,5 @@
 import { getPaymentsSettings } from "@/db/queries/settings.js";
+import { updateOrganisationDd } from "@/db/queries/crm.js";
 import * as stripeDd from "./stripe-dd.js";
 import * as fakeDd from "./fake-dd.js";
 
@@ -34,10 +35,20 @@ function stripeDriver(venueId) {
 	return {
 		key: "stripe",
 		async createBacsDdSession({ organisation, tenantEmail, successUrl, cancelUrl }) {
-			const session = await stripeDd.createBacsDdSession({
+			// Persist a real Stripe Customer on the org first; without it,
+			// the resulting Bacs mandate can't back an off-session charge.
+			const customerId = await stripeDd.ensureStripeCustomer({
 				venueId,
 				organisation,
 				tenantEmail,
+			});
+			if (customerId !== organisation.stripe_customer_id) {
+				await updateOrganisationDd(organisation.id, { stripe_customer_id: customerId });
+			}
+			const session = await stripeDd.createBacsDdSession({
+				venueId,
+				organisation,
+				customerId,
 				successUrl,
 				cancelUrl,
 			});

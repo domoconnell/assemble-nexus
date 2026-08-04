@@ -48,27 +48,55 @@ export async function getStripeSecret(venueId) {
 }
 
 /**
+ * Ensure the org has a persistent Stripe Customer. Returns the id of an
+ * existing one when the org already has `stripe_customer_id`; otherwise
+ * creates one and returns its id. Callers must persist the returned id
+ * onto the org row.
+ *
+ * We need a real Customer (not just `customer_email` on Checkout) so the
+ * Bacs mandate is chargeable off-session — a PaymentMethod that isn't
+ * attached to a Customer can't back a future PaymentIntent.
+ */
+export async function ensureStripeCustomer({ venueId, organisation, tenantEmail }) {
+	if (organisation.stripe_customer_id) return organisation.stripe_customer_id;
+	const secret = await getStripeSecret(venueId);
+	const cust = await stripeRequest(secret, "/customers", {
+		method: "POST",
+		body: stripeForm({
+			name: organisation.name,
+			...(tenantEmail ? { email: tenantEmail } : {}),
+			metadata: { organisation_id: organisation.id },
+		}),
+	});
+	return cust.id;
+}
+
+/**
  * Create a Stripe Checkout Session in `setup` mode for Bacs Direct
  * Debit. Returns the session - the consumer redirects the tenant to
  * `session.url`. After completion Stripe redirects to `success_url` with
  * `?session_id={CHECKOUT_SESSION_ID}` so we can pull the mandate.
  *
- * The mandate is owned by the organisation; the webhook handler looks
- * up the org via `metadata.organisation_id` to persist the resulting
- * customer/payment_method ids.
+ * `customerId` is required — pass a persistent Stripe Customer id (get
+ * one via `ensureStripeCustomer` if the org doesn't already have one).
+ * Without it, the resulting PaymentMethod would be unattached and the
+ * off-session BACS charge later would fail.
  */
 export async function createBacsDdSession({
 	venueId,
 	organisation,
-	tenantEmail,
+	customerId,
 	successUrl,
 	cancelUrl,
 }) {
+	if (!customerId) {
+		throw new Error("createBacsDdSession: customerId is required");
+	}
 	const secret = await getStripeSecret(venueId);
 	const body = stripeForm({
 		mode: "setup",
 		payment_method_types: ["bacs_debit"],
-		customer_email: tenantEmail,
+		customer: customerId,
 		success_url: successUrl,
 		cancel_url: cancelUrl,
 		metadata: {
