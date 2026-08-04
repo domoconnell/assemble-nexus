@@ -13,6 +13,7 @@ import {
 	listTenanciesForOrganisation,
 	listInvoicesForOrganisation,
 } from "@/db/queries/tenancies";
+import { listManualInvoicesForOrganisation } from "@/db/queries/manual-invoices";
 import { requireCurrentVenue } from "@/db/queries/venue";
 import OrganisationDetailClient from "./client";
 
@@ -31,7 +32,7 @@ export default async function OrganisationDetailPage({ params }) {
 
 	const venue = await requireCurrentVenue();
 
-	const [contacts, bookings, events, ticketOrders, expenses, tenancies, tenancyInvoices, allWithBalances] = await Promise.all([
+	const [contacts, bookings, events, ticketOrders, expenses, tenancies, tenancyInvoices, manualInvoices, allWithBalances] = await Promise.all([
 		listContactsForOrganisation(org.id),
 		listBookingsForOrganisation(org.id),
 		listEventsForOrganisation(org.id),
@@ -39,6 +40,7 @@ export default async function OrganisationDetailPage({ params }) {
 		listExpensesForOrganisation(org.id),
 		listTenanciesForOrganisation(org.id),
 		listInvoicesForOrganisation(org.id),
+		listManualInvoicesForOrganisation(org.id),
 		listOrganisationsWithBalances(venue.id),
 	]);
 
@@ -71,6 +73,7 @@ export default async function OrganisationDetailPage({ params }) {
 				expenses={expenses}
 				tenancies={tenancies}
 				tenancyInvoices={tenancyInvoices}
+				manualInvoices={manualInvoices}
 			/>
 		</div>
 	);

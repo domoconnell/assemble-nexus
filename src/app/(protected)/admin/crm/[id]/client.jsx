@@ -75,6 +75,7 @@ export default function OrganisationDetailClient({
 	expenses,
 	tenancies = [],
 	tenancyInvoices = [],
+	manualInvoices = [],
 }) {
 	const router = useRouter();
 	const [pending, startTransition] = useTransition();
@@ -223,7 +224,7 @@ export default function OrganisationDetailClient({
 					<TabsTrigger value="events">Events ({events.length})</TabsTrigger>
 					<TabsTrigger value="tickets">Ticket orders ({ticketOrders.length})</TabsTrigger>
 					<TabsTrigger value="tenancies">Tenancies ({tenancies.length})</TabsTrigger>
-					<TabsTrigger value="invoices">Invoices ({tenancyInvoices.length})</TabsTrigger>
+					<TabsTrigger value="invoices">Invoices ({tenancyInvoices.length + manualInvoices.length + bookings.length})</TabsTrigger>
 					<TabsTrigger value="expenses">Expenses ({expenses.length})</TabsTrigger>
 				</TabsList>
 
@@ -404,7 +405,9 @@ export default function OrganisationDetailClient({
 
 				<TabsContent value="invoices">
 					<OrganisationInvoices
-						invoices={tenancyInvoices}
+						tenancyInvoices={tenancyInvoices}
+						manualInvoices={manualInvoices}
+						bookings={bookings}
 						ddReady={!!organisation.direct_debit_ready_at}
 					/>
 				</TabsContent>

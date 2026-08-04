@@ -62,6 +62,26 @@ export async function nextManualInvoiceReference(venueId, year = new Date().getF
 	return `MI-${year}-${String(n).padStart(4, "0")}`;
 }
 
+export async function listManualInvoicesForOrganisation(organisationId) {
+	return db
+		.select({
+			id: manual_invoice.id,
+			reference: manual_invoice.reference,
+			description: manual_invoice.description,
+			total_cents: manual_invoice.total_cents,
+			issued_at: manual_invoice.issued_at,
+			paid_at: manual_invoice.paid_at,
+		})
+		.from(manual_invoice)
+		.where(
+			and(
+				eq(manual_invoice.organisation_id, organisationId),
+				isNull(manual_invoice.deletedAt),
+			),
+		)
+		.orderBy(desc(manual_invoice.issued_at));
+}
+
 export async function listRecentManualInvoices(venueId, { limit = 50 } = {}) {
 	return db
 		.select({
