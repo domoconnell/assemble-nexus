@@ -38,6 +38,8 @@ export default withSentryConfig(nextConfig, {
 	project: "assembly-rooms",
 	silent: !process.env.CI,
 	widenClientFileUpload: true,
-	disableLogger: true,
-	automaticVercelMonitors: false,
+	webpack: {
+		treeshake: { removeDebugLogging: true },
+		automaticVercelMonitors: false,
+	},
 });
