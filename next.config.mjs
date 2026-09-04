@@ -35,7 +35,7 @@ const nextConfig = {
 // when SENTRY_AUTH_TOKEN is present. Local dev skips the upload cleanly.
 export default withSentryConfig(nextConfig, {
 	org: "webworks-ix",
-	project: "javascript-nextjs",
+	project: "assembly-rooms",
 	silent: !process.env.CI,
 	widenClientFileUpload: true,
 	disableLogger: true,
