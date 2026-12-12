@@ -1,5 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { generateSessionDates } from "@/lib/tenancies/schedule.js";
+import { generateSessionDates as generate } from "@/lib/tenancies/schedule.js";
+
+// generateSessionDates now takes (line, tenancyDates, window): the rule
+// lives on a scheduled tenancy_line, the start/end on the tenancy. These
+// cases still describe a tenancy, so split it the way the materialiser does.
+const generateSessionDates = (tenancy, window) =>
+	generate(
+		{ kind: "scheduled", schedule_rule: tenancy.schedule_rule },
+		{ starts_on: tenancy.starts_on, ends_on: tenancy.ends_on ?? null },
+		window,
+	);
 
 describe("generateSessionDates", () => {
 	it("emits sessions on the configured weekdays only", () => {
@@ -20,8 +30,9 @@ describe("generateSessionDates", () => {
 		// Thursdays are 4th, 11th = 4 sessions.
 		expect(sessions.length).toBe(4);
 		for (const s of sessions) {
-			expect(s.starts_at.getUTCHours()).toBe(9);
-			expect(s.ends_at.getUTCHours()).toBe(13);
+			// Times are London wall-clock: 09:00-13:00 BST is 08:00-12:00 UTC.
+			expect(s.starts_at.getUTCHours()).toBe(8);
+			expect(s.ends_at.getUTCHours()).toBe(12);
 			expect([3, 4]).toContain(s.starts_at.getUTCDay()); // WE=3, TH=4
 		}
 	});

@@ -10,6 +10,11 @@ next" view.
   pending approval" widget. Building out the full venue-management
   surface (see "Admin dashboard cards" below).
 
+## Done
+
+- **Export API for Assemble Data** (12 Dec 2026): read-only `/api/export/*` so the church's finance platform can pull
+  the Rooms' ledger, balances, P&L and bookings. See [export-api.md](export-api.md).
+
 ## Up next (proposed)
 
 ### Admin dashboard cards

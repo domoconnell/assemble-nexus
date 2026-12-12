@@ -65,5 +65,8 @@ export const bank_transaction = pgTable(
 		index("bank_transaction_venue_time_idx").on(t.venue_id, t.transaction_time),
 		index("bank_transaction_venue_settled_idx").on(t.venue_id, t.settled_at),
 		index("bank_transaction_account_settled_idx").on(t.bank_account_id, t.settled_at),
+		// Paging for the export API (`/api/export/transactions`), which walks
+		// the ledger in (updated_at, id) order.
+		index("bank_transaction_venue_updated_idx").on(t.venue_id, t.updatedAt, t.id),
 	],
 );

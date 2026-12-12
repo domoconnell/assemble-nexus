@@ -1,0 +1,1 @@
+CREATE INDEX "bank_transaction_venue_updated_idx" ON "bank_transaction" USING btree ("venue_id","updated_at","id");
