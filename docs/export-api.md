@@ -29,7 +29,9 @@ Compared in constant time. Read-only. Scoped to Nexus's current venue. `401` on 
 configured. Every response is JSON with `Cache-Control: no-store`.
 
 Amounts are integer pence (`*_minor`), times are ISO 8601 UTC. Nexus's own columns are `*_cents`; the export renames.
-A bad query parameter (cursor, `end`, a booking window) is a `400 { error }`.
+A bad query parameter (cursor, `end`, a booking window) is a `400 { error }`. App Platform's edge replaces a `503` from
+the app with its own HTML page and status `504`, so treat any non-JSON `5xx` as "Nexus unavailable or the token not
+configured" and retry later.
 
 Nexus's bank accounts (12 Dec 2026): **Monzo** (`monzo`, the Rooms' current account), **Stripe** (`stripe`) and
 **Square POS** (`square`). Square is treated as a bank account like Stripe: its card takings, fees and payouts are
