@@ -193,6 +193,13 @@ recently submitted bookings of any status. `to` must be after `from`; a window o
 From `countPendingBookings`, `sumOutstandingBalances`, `sumBookingIncomeForMonth`, `listSegmentsInRange`,
 `listEventsInRange`, `listBookingsForAdmin(venueId, { tab: "all" })` (first 10).
 
+`segments` also carry `booking_total_minor`, the whole booking's total (a booking with several segments repeats it;
+count it once per `booking_reference`). `sessions` are the Rooms' regular hires: tenancy sessions that overlap the
+window, cancelled ones left out, each `{ starts_at, ends_at, room, status, tenant, value_minor, billing }`. `tenant`
+is the tenancy's organisation, else "Regular hire" (a person is never named). `value_minor` is the per-session rate
+(frozen when the session was made), or the hourly rate times the hours; `billing` is `"session"` for those and
+`"monthly"` for lines billed by the month, whose sessions carry `value_minor: null` (added 13 Dec 2026).
+
 ### How Assemble Data maps a line
 
 | `explanation.type` | category | `external_category` |

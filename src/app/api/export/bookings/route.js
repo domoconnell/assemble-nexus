@@ -10,7 +10,7 @@ import {
 	listBookingsForAdmin,
 } from "@/db/queries/bookings.js";
 import { sumBookingIncomeForMonth } from "@/db/queries/finance.js";
-import { loadBookingHirers } from "@/db/queries/export.js";
+import { loadBookingHirers, listTenancySessionsInRange, sessionValue } from "@/db/queries/export.js";
 import { currentMonthLondon, resolveMonth } from "@/lib/finance/months.js";
 
 export const runtime = "nodejs";
@@ -42,7 +42,7 @@ export async function GET(request) {
 	const end = londonMidnight(to);
 	const month = resolveMonth(currentMonthLondon().ym);
 
-	const [pending_count, outstanding_minor, booking_income_minor, segments, events, all] =
+	const [pending_count, outstanding_minor, booking_income_minor, segments, events, all, sessions] =
 		await Promise.all([
 			countPendingBookings(venue.id),
 			sumOutstandingBalances(venue.id),
@@ -50,6 +50,7 @@ export async function GET(request) {
 			listSegmentsInRange(venue.id, start, end),
 			listEventsInRange(venue.id, start, end),
 			listBookingsForAdmin(venue.id, { tab: "all" }),
+			listTenancySessionsInRange(venue.id, start, end),
 		]);
 	const recent = all.slice(0, 10);
 	const hirers = await loadBookingHirers([
@@ -76,6 +77,16 @@ export async function GET(request) {
 			booking_reference: s.booking_reference,
 			status: s.booking_status,
 			hirer: hirerName(hirers.get(s.booking_id)),
+			booking_total_minor: hirers.get(s.booking_id)?.total_cents ?? null,
+		})),
+		sessions: sessions.map((s) => ({
+			starts_at: iso(s.starts_at),
+			ends_at: iso(s.ends_at),
+			room: s.room_name,
+			status: s.status,
+			tenant: s.organisation_name || "Regular hire",
+			value_minor: sessionValue(s),
+			billing: s.billing_mode === "per_session" || s.billing_mode === "per_hour" ? "session" : "monthly",
 		})),
 		events: [...eventsById.values()],
 		recent: recent.map((b) => ({

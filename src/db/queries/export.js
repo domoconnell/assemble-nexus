@@ -1,8 +1,9 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db/index.js";
 import { bank_account } from "@/db/schema/entities/bank_account.js";
 import { bank_transaction } from "@/db/schema/entities/bank_transaction.js";
-import { tenancy, tenancy_invoice } from "@/db/schema/entities/tenancy.js";
+import { tenancy, tenancy_invoice, tenancy_line, tenancy_session } from "@/db/schema/entities/tenancy.js";
+import { room } from "@/db/schema/entities/room.js";
 import { organisation } from "@/db/schema/entities/organisation.js";
 import { booking_payment } from "@/db/schema/entities/booking_payment.js";
 import { booking } from "@/db/schema/entities/booking.js";
@@ -217,10 +218,59 @@ export async function loadBookingHirers(bookingIds) {
 			id: booking.id,
 			organisation_name: orgName,
 			customer_organisation: customer.organisation,
+			total_cents: booking.total_cents,
 		})
 		.from(booking)
 		.leftJoin(organisation, eq(organisation.id, booking.organisation_id))
 		.leftJoin(customer, eq(customer.id, booking.customer_id))
 		.where(inArray(booking.id, unique));
 	return new Map(rows.map(({ id, ...rest }) => [id, rest]));
+}
+
+/**
+ * Tenancy sessions (the Rooms' regular hires) that overlap `[start, end)`,
+ * cancelled ones left out, with the room, the tenant's organisation (null
+ * when it is a person) and what the session is worth: the frozen
+ * per-session rate, or the hourly rate times the hours. Fixed-monthly and
+ * occupancy lines are billed by the month, so their sessions carry null.
+ */
+export async function listTenancySessionsInRange(venueId, start, end) {
+	return db
+		.select({
+			starts_at: tenancy_session.starts_at,
+			ends_at: tenancy_session.ends_at,
+			status: tenancy_session.status,
+			room_name: room.name,
+			organisation_name: orgName,
+			billing_mode: tenancy_line.billing_mode,
+			rate_cents_snapshot: tenancy_session.rate_cents_snapshot,
+			per_session_rate_cents: tenancy_line.per_session_rate_cents,
+			per_hour_rate_cents: tenancy_line.per_hour_rate_cents,
+		})
+		.from(tenancy_session)
+		.innerJoin(tenancy, eq(tenancy.id, tenancy_session.tenancy_id))
+		.leftJoin(tenancy_line, eq(tenancy_line.id, tenancy_session.tenancy_line_id))
+		.leftJoin(room, eq(room.id, tenancy_line.room_id))
+		.leftJoin(organisation, eq(organisation.id, tenancy.organisation_id))
+		.where(
+			and(
+				eq(tenancy.venue_id, venueId),
+				isNull(tenancy.deletedAt),
+				isNull(tenancy_session.deletedAt),
+				ne(tenancy_session.status, "cancelled"),
+				lt(tenancy_session.starts_at, end),
+				gt(tenancy_session.ends_at, start),
+			),
+		)
+		.orderBy(asc(tenancy_session.starts_at));
+}
+
+/** What one tenancy session is worth in pence, or null when its line is billed by the month. */
+export function sessionValue(s) {
+	if (s.billing_mode === "per_session") return s.rate_cents_snapshot ?? s.per_session_rate_cents ?? null;
+	if (s.billing_mode === "per_hour" && s.per_hour_rate_cents != null) {
+		const hours = (new Date(s.ends_at) - new Date(s.starts_at)) / 3_600_000;
+		return Math.round(s.per_hour_rate_cents * hours);
+	}
+	return null;
 }
