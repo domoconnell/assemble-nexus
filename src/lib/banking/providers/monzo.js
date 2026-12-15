@@ -38,6 +38,14 @@ import crypto from "node:crypto";
 const AUTH_BASE = "https://auth.monzo.com/";
 const API_BASE = "https://api.monzo.com";
 
+/**
+ * How long Monzo keeps honouring a connection after the admin authorises
+ * it. Not in Monzo's docs; observed twice here (authorised 27 May, last
+ * good sync 24 Aug; authorised 1 Sep, last good sync 29 Nov), so we plan
+ * on 89 days and remind well before.
+ */
+export const MONZO_CONSENT_DAYS = 89;
+
 function tokenExpiringSoon(credentials, marginSec = 120) {
 	if (!credentials.access_token) return true;
 	if (!credentials.access_token_expires_at) return true;
@@ -173,6 +181,9 @@ export const monzoProvider = {
 	key: "monzo",
 	label: "Monzo",
 	helpUrl: "https://developers.monzo.com/docs/getting-started",
+	// Re-read the last 35 days on every sync, not 2: receipts added in the
+	// Monzo app to older payments ride in on the transaction payload.
+	resyncDays: 35,
 
 	async refreshCredentials(account) {
 		const creds = account.credentials ?? {};
@@ -226,10 +237,14 @@ export const monzoProvider = {
 		const res = await authedFetch(account, path);
 		if (!res.ok) return res;
 		const b = res.body ?? {};
+		// A reply without a balance is "unknown", not £0: no snapshot.
+		if (!Number.isFinite(Number(b.balance)) || b.balance == null) {
+			return { ok: false, error: "Monzo returned no balance." };
+		}
 		return {
 			ok: true,
-			cleared_minor: Number(b.balance ?? 0),
-			effective_minor: Number(b.balance ?? 0),
+			cleared_minor: Number(b.balance),
+			effective_minor: Number(b.balance),
 			pending_minor: 0,
 			currency: b.currency ?? account.currency ?? "GBP",
 		};
@@ -324,4 +339,83 @@ async function fetchMonzoTransactionChunk(account, from, to) {
 		cursorSince = lastId;
 	}
 	return { ok: true, items };
+}
+
+async function postApiForm(account, path, fields) {
+	const res = await fetch(`${API_BASE}${path}`, {
+		method: "POST",
+		headers: {
+			Authorization: `Bearer ${account.credentials.access_token}`,
+			"Content-Type": "application/x-www-form-urlencoded",
+			Accept: "application/json",
+		},
+		body: new URLSearchParams(fields),
+		cache: "no-store",
+	});
+	const text = await res.text();
+	let json = null;
+	if (text) {
+		try { json = JSON.parse(text); } catch { /* */ }
+	}
+	if (!res.ok) {
+		return { ok: false, status: res.status, error: json?.message || `Monzo ${res.status}: ${text.slice(0, 200)}` };
+	}
+	return { ok: true, body: json };
+}
+
+/**
+ * Attach a receipt to a Monzo transaction so it shows in the Monzo app.
+ *
+ * Monzo's flow is upload-then-register: /attachment/upload hands back a
+ * presigned `upload_url` and the `file_url` it will live at. The docs say
+ * to POST the bytes but the URL is a presigned S3 one, so we try POST then
+ * PUT. (Registering our own copy's URL instead would mean making receipts
+ * public, so we don't.)
+ *
+ * Returns `{ ok, attachment_id }` or `{ ok: false, error }`.
+ */
+export async function pushMonzoAttachment(account, { externalTxId, buffer, fileName, mimeType }) {
+	let fileUrl = null;
+	const upload = await postApiForm(account, "/attachment/upload", {
+		file_name: fileName,
+		file_type: mimeType,
+		content_length: String(buffer.length),
+	});
+	if (upload.ok && upload.body?.upload_url) {
+		for (const method of ["POST", "PUT"]) {
+			const put = await fetch(upload.body.upload_url, {
+				method,
+				headers: { "Content-Type": mimeType },
+				body: buffer,
+			}).catch(() => null);
+			if (put?.ok) {
+				fileUrl = upload.body.file_url;
+				break;
+			}
+		}
+	}
+	if (!fileUrl) return { ok: false, error: upload.ok ? "Monzo wouldn't take the upload." : upload.error };
+
+	const reg = await postApiForm(account, "/attachment/register", {
+		external_id: externalTxId,
+		file_url: fileUrl,
+		file_type: mimeType,
+	});
+	if (!reg.ok) return reg;
+	const id = reg.body?.attachment?.id;
+	if (!id) return { ok: false, error: "Monzo didn't return an attachment id." };
+	return { ok: true, attachment_id: id };
+}
+
+/** Receipts on a synced Monzo transaction, from its stored payload. */
+export function monzoAttachmentsOf(rawPayload) {
+	const list = rawPayload?.attachments;
+	if (!Array.isArray(list)) return [];
+	return list
+		.filter((a) => a?.id && (a.file_url || a.url))
+		.map((a) => ({
+			id: a.id,
+			url: a.file_url || a.url,
+			type: a.file_type || a.type || "application/octet-stream",
+		}));
 }

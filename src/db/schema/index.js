@@ -54,6 +54,7 @@ export * from "./entities/pos_daily_takings";
 export * from "./entities/bank_account";
 export * from "./entities/bank_transaction";
 export * from "./entities/bank_balance_snapshot";
+export * from "./entities/bank_transaction_attachment";
 export * from "./entities/manual_income";
 export * from "./entities/organisation";
 export * from "./entities/contact";

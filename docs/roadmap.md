@@ -12,6 +12,13 @@ next" view.
 
 ## Done
 
+- **Bank matching, receipts and connection health** (15 Dec 2026): auto-match reads booking refs on paid / cancelled
+  bookings, organisation acronyms ("ABRSM", "Newark AA") and payers who've paid an organisation before, and links
+  invoices marked paid by hand; outgoing lines are categorised like the payee's last ones (`lib/banking/match-rules.js`,
+  `categorise.js`). Receipts sync both ways with Monzo (`bank_transaction_attachment`, `lib/banking/receipts.js`).
+  Monzo's ~89-day consent is tracked (`bank_account.auth_expires_at`) with emails at 14/7/3/1 days and daily while
+  down, linking to the phone page `/bank/renew/[id]`. Balances carry the last known figure when an account doesn't
+  sync, and missed days are rebuilt from transactions once it's back (migration 0070).
 - **Export API for Assemble Data** (12 Dec 2026): read-only `/api/export/*` so the church's finance platform can pull
   the Rooms' ledger, balances, P&L and bookings. See [export-api.md](export-api.md).
 

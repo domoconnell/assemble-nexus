@@ -11,6 +11,7 @@ import { recurring_cost_item } from "@/db/schema/entities/recurring_cost_item.js
 import { booking_payment } from "@/db/schema/entities/booking_payment.js";
 import { booking } from "@/db/schema/entities/booking.js";
 import { ticket_order } from "@/db/schema/entities/ticket_order.js";
+import { carryForwardBalances } from "@/lib/banking/balance-series.js";
 
 /**
  * Active bank accounts for a venue, ordered by sort then created.
@@ -126,6 +127,7 @@ export async function getCombinedLatestBalance(venueId, { accountIds } = {}) {
 	let effective = 0;
 	let pending = 0;
 	let latestAt = null;
+	let oldestAt = null;
 	const currency = snaps[0].currency || "GBP";
 	for (const s of snaps) {
 		cleared += s.cleared_minor;
@@ -134,6 +136,9 @@ export async function getCombinedLatestBalance(venueId, { accountIds } = {}) {
 		if (!latestAt || new Date(s.captured_at) > new Date(latestAt)) {
 			latestAt = s.captured_at;
 		}
+		if (!oldestAt || new Date(s.captured_at) < new Date(oldestAt)) {
+			oldestAt = s.captured_at;
+		}
 	}
 	return {
 		cleared_minor: cleared,
@@ -141,6 +146,9 @@ export async function getCombinedLatestBalance(venueId, { accountIds } = {}) {
 		pending_minor: pending,
 		currency,
 		captured_at: latestAt,
+		// The stalest account's reading: when a connection is down its
+		// last known balance is in the total, and the UI says so.
+		oldest_captured_at: oldestAt,
 		account_count: snaps.length,
 	};
 }
@@ -479,6 +487,10 @@ export async function listRecentChurchTransfers(venueId, { limit = 6 } = {}) {
  * Combined balance-over-time series. For each bucket, takes the latest
  * snapshot of each account in that bucket, then sums across accounts so
  * the chart shows a single "total cash" line. Buckets are day/week/month.
+ *
+ * An account with no snapshot in a bucket (connection down) carries its
+ * last known balance and the bucket is flagged `estimated`; see
+ * `carryForwardBalances`. No data is not £0.
  */
 export async function listBankBalanceSeries(venueId, { bucket = "day", fromDate, toDate, accountIds } = {}) {
 	const truncUnit =
@@ -487,8 +499,8 @@ export async function listBankBalanceSeries(venueId, { bucket = "day", fromDate,
 	const fromIso = fromDate ? fromDate.toISOString() : null;
 	const toIso = toDate ? toDate.toISOString() : null;
 	const filter = snapshotAccountFilter(accountIds);
-	const rows = await db.execute(sql`
-		WITH per_account AS (
+	const [rows, seeds] = await Promise.all([
+		db.execute(sql`
 			SELECT DISTINCT ON (${trunc}, bank_account_id)
 				${trunc} AS bucket_start,
 				bank_account_id,
@@ -502,20 +514,19 @@ export async function listBankBalanceSeries(venueId, { bucket = "day", fromDate,
 				${toIso ? sql`AND captured_at < ${toIso}` : sql``}
 				${filter ? sql`AND ${filter}` : sql``}
 			ORDER BY ${trunc}, bank_account_id, captured_at DESC
-		)
-		SELECT
-			bucket_start,
-			SUM(cleared_minor)::bigint AS cleared_minor,
-			SUM(effective_minor)::bigint AS effective_minor,
-			MAX(currency) AS currency
-		FROM per_account
-		GROUP BY bucket_start
-		ORDER BY bucket_start ASC
-	`);
-	return rows.map((r) => ({
-		bucket_start: r.bucket_start,
-		cleared_minor: Number(r.cleared_minor) || 0,
-		effective_minor: Number(r.effective_minor) || 0,
-		currency: r.currency,
-	}));
+		`),
+		fromIso
+			? db.execute(sql`
+				SELECT DISTINCT ON (bank_account_id)
+					bank_account_id, cleared_minor, effective_minor, currency
+				FROM bank_balance_snapshot
+				WHERE venue_id = ${venueId}
+					AND bank_account_id IS NOT NULL
+					AND captured_at < ${fromIso}
+					${filter ? sql`AND ${filter}` : sql``}
+				ORDER BY bank_account_id, captured_at DESC
+			`)
+			: Promise.resolve([]),
+	]);
+	return carryForwardBalances(Array.from(rows), Array.from(seeds));
 }

@@ -1,7 +1,8 @@
 /**
  * Catalog of staff-bound email notifications a user can opt in/out of.
  *
- * Each entry is a SendGrid template key (must exist in templates.js).
+ * Each entry is a SendGrid template key (must exist in templates.js),
+ * except ones sent as raw HTML (`bank-connection-alerts`).
  * The admin user-manager UI renders one checkbox column per entry; the
  * recipient resolvers (e.g. booking-staff-notification) call
  * `isSubscribed(user, key)` to decide whether to include each user.
@@ -18,6 +19,12 @@ export const STAFF_NOTIFICATION_TYPES = [
 		label: "New booking enquiries",
 		description:
 			"Sent the moment a new booking is submitted. Includes the customer, rooms, dates, and a link to review.",
+	},
+	{
+		key: "bank-connection-alerts",
+		label: "Bank connection alerts",
+		description:
+			"Sent 14, 7, 3 and 1 days before a bank connection (Monzo) needs renewing, and each morning it's down. One tap to renew.",
 	},
 	{
 		key: "monthly-board-pack",

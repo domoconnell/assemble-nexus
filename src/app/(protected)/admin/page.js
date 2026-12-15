@@ -340,6 +340,11 @@ function ProjectedPosition({ bankSnapshot, pnl, monthName }) {
 	);
 }
 
+/** A balance reading more than a day and a half old: that account has stopped syncing. */
+function isStale(at) {
+	return Boolean(at) && Date.now() - new Date(at).getTime() > 36 * 60 * 60 * 1000;
+}
+
 function BankBalanceWidget({ snapshot, inOut, monthName }) {
 	const cleared = (snapshot.cleared_minor ?? 0) / 100;
 	const inDelta = (inOut?.in_minor ?? 0) / 100;
@@ -365,6 +370,11 @@ function BankBalanceWidget({ snapshot, inOut, monthName }) {
 					<div className="text-[10px] text-muted-foreground mt-1">
 						As at {stampFmt.format(captured)}
 					</div>
+					{isStale(snapshot.oldest_captured_at) && (
+						<div className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5">
+							Includes a last known balance from {stampFmt.format(new Date(snapshot.oldest_captured_at))}: an account isn&apos;t syncing
+						</div>
+					)}
 				</div>
 				<div className="grid grid-cols-3 gap-4 text-right text-sm">
 					<div>

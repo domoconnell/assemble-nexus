@@ -6,11 +6,22 @@ import { bank_account } from "@/db/schema/entities/bank_account.js";
 import { requireCurrentVenue } from "@/db/queries/venue";
 import { listBankAccounts } from "@/db/queries/bank";
 import { exchangeAuthCode as exchangeMonzoAuthCode } from "@/lib/banking/providers/monzo.js";
+import { recordAuthorised } from "@/lib/banking/connection-reminders.js";
 import BankAccountsClient from "./_components/bank-accounts-client";
 
 export const dynamic = "force-dynamic";
 
 const NEXUS_STATE_PREFIX = "nexus:";
+// `nexus:<id>:renew` comes from the phone renew page (/bank/renew/<id>),
+// which is where the admin goes back to after Monzo.
+const RENEW_SUFFIX = ":renew";
+
+function parseState(state) {
+	if (!state?.startsWith(NEXUS_STATE_PREFIX)) return null;
+	const rest = state.slice(NEXUS_STATE_PREFIX.length);
+	const renew = rest.endsWith(RENEW_SUFFIX);
+	return { accountId: renew ? rest.slice(0, -RENEW_SUFFIX.length) : rest, renew };
+}
 
 /**
  * If Monzo (or any future OAuth provider that uses the same convention)
@@ -24,9 +35,10 @@ const NEXUS_STATE_PREFIX = "nexus:";
 async function handleOauthCallback(searchParams, venueId) {
 	const code = typeof searchParams?.code === "string" ? searchParams.code : null;
 	const state = typeof searchParams?.state === "string" ? searchParams.state : null;
-	if (!code || !state?.startsWith(NEXUS_STATE_PREFIX)) return null;
+	const parsed = parseState(state);
+	if (!code || !parsed) return null;
 
-	const accountId = state.slice(NEXUS_STATE_PREFIX.length);
+	const { accountId } = parsed;
 	const [account] = await db
 		.select()
 		.from(bank_account)
@@ -51,6 +63,7 @@ async function handleOauthCallback(searchParams, venueId) {
 			.update(bank_account)
 			.set({ credentials: res.credentials })
 			.where(eq(bank_account.id, account.id));
+		await recordAuthorised(account);
 		return { status: "ok", message: "Authorised. Approve the Monzo app card, then test the connection." };
 	}
 
@@ -67,12 +80,17 @@ export default async function BankAccountsSettingsPage({ searchParams }) {
 	// carry forward the bank_account id so the client can auto-open the
 	// account-picker dialog and save the user a click.
 	if (callback) {
+		const parsed = parseState(typeof sp?.state === "string" ? sp.state : "");
+		if (parsed?.renew) {
+			const params = new URLSearchParams({ step: callback.status === "ok" ? "approve" : "error" });
+			if (callback.status !== "ok" && callback.message) params.set("msg", callback.message);
+			redirect(`/bank/renew/${parsed.accountId}?${params}`);
+		}
 		const params = new URLSearchParams();
 		params.set("oauth", callback.status);
 		if (callback.message) params.set("msg", callback.message);
-		const callbackState = typeof sp?.state === "string" ? sp.state : "";
-		if (callbackState.startsWith(NEXUS_STATE_PREFIX) && callback.status === "ok") {
-			params.set("open", callbackState.slice(NEXUS_STATE_PREFIX.length));
+		if (parsed && callback.status === "ok") {
+			params.set("open", parsed.accountId);
 		}
 		redirect(`/admin/settings/bank-accounts?${params}`);
 	}

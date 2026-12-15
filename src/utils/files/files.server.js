@@ -18,6 +18,7 @@ export const FILE_TYPES = new Set([
     "invoice-pdf",
     "ticket-qr",
     "tenancy-agreement",
+    "receipt",
     "general",
 ]);
 
@@ -116,4 +117,12 @@ export async function moveS3File(sourceS3Key, { fileType, originalName, mimeType
     const record = await uploadFile(buffer, { originalName: finalName, mimeType: finalMime, fileType, uploadedBy, isPublic });
     await getS3Client().send(new DeleteObjectCommand({ Bucket: bucket, Key: sourceS3Key }));
     return record;
+}
+
+/** The stored bytes of a file, for passing on elsewhere (e.g. a receipt to the bank). */
+export async function readFileBytes(fileId) {
+    const r = await getFileRecord(fileId);
+    if (!r || r.deletedAt) return null;
+    const get = await getS3Client().send(new GetObjectCommand({ Bucket: getBucket(), Key: r.s3_key }));
+    return { record: r, buffer: await readBody(get.Body) };
 }

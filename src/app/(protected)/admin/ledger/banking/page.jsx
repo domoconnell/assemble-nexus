@@ -13,6 +13,9 @@ import { listOrganisations } from "@/db/queries/crm";
 import { RECURRING_COST_TYPES } from "@/db/schema/entities/recurring_cost_schedule";
 import { currentMonthLondon, resolveMonth, monthLabel } from "@/lib/finance/months";
 import BalanceChart from "./_components/balance-chart";
+import ReceiptsButton from "./_components/receipts-button";
+import { listReceiptsFor } from "@/lib/banking/receipts.js";
+import { connectionHealth } from "@/lib/banking/connection-health.js";
 import AccountPills from "./_components/account-pills";
 import SyncNowButton from "./_components/sync-now-button";
 import MatchCell from "./_components/match-cell";
@@ -116,6 +119,10 @@ export default async function BankingPage({ searchParams }) {
 			.map((i) => ({ id: i.id, label: i.label })),
 	})).filter((g) => g.items.length > 0);
 
+	const receipts = await listReceiptsFor(txPage.rows.map((r) => r.id));
+	const receiptsByTx = {};
+	for (const r of receipts) (receiptsByTx[r.bank_transaction_id] ??= []).push(r);
+
 	const totalPages = Math.max(1, Math.ceil(txPage.total / PAGE_SIZE));
 	const noAccountsConnected = accounts.length === 0;
 	const latestSyncedAt = accounts
@@ -123,6 +130,9 @@ export default async function BankingPage({ searchParams }) {
 		.filter(Boolean)
 		.sort()
 		.pop();
+	const unhealthy = accounts
+		.map((a) => ({ account: a, health: connectionHealth(a) }))
+		.filter((x) => x.health.status !== "ok");
 
 	return (
 		<div className="mx-auto p-6 lg:p-10 max-w-6xl space-y-8">
@@ -144,6 +154,24 @@ export default async function BankingPage({ searchParams }) {
 					</div>
 				</div>
 			</div>
+
+			{unhealthy.map(({ account, health }) => (
+				<Link
+					key={account.id}
+					href={`/bank/renew/${account.id}`}
+					className={`block rounded-xl border px-4 py-3 text-sm ${
+						health.status === "down"
+							? "border-destructive/40 bg-destructive/10"
+							: "border-amber-500/40 bg-amber-500/10"
+					}`}
+				>
+					<strong>{account.label}</strong>{" "}
+					{health.status === "down"
+						? "isn't syncing, so its balance is the last known one."
+						: `needs renewing ${health.daysLeft <= 1 ? "tomorrow" : `in ${health.daysLeft} days`}.`}{" "}
+					<span className="underline underline-offset-2">Renew →</span>
+				</Link>
+			))}
 
 			{noAccountsConnected ? (
 				<div className="rounded-xl border bg-card p-10 text-center space-y-4">
@@ -200,6 +228,7 @@ export default async function BankingPage({ searchParams }) {
 								categories={categories}
 								recurringGroups={recurringGroups}
 								organisations={organisations.map((o) => ({ id: o.id, name: o.name }))}
+								receiptsByTx={receiptsByTx}
 							/>
 						)}
 						{totalPages > 1 && (
@@ -257,7 +286,11 @@ function HeadlineCards({ combined, inOut, monthName }) {
 				label="Balance"
 				value={fmtMinor(effective)}
 				tone="primary"
-				sub={combined ? `Across ${combined.account_count} account${combined.account_count === 1 ? "" : "s"} · ${stampFmt.format(new Date(combined.captured_at))}` : "-"}
+				sub={combined ? `Across ${combined.account_count} account${combined.account_count === 1 ? "" : "s"} · ${stampFmt.format(new Date(combined.captured_at))}${
+					new Date(combined.captured_at) - new Date(combined.oldest_captured_at) > 36 * 60 * 60 * 1000
+						? ` · includes a last known balance from ${stampFmt.format(new Date(combined.oldest_captured_at))}`
+						: ""
+				}` : "-"}
 				footer={
 					pending !== 0 ? (
 						<>
@@ -300,7 +333,7 @@ function Card({ label, value, sub, footer, tone = "default" }) {
 	);
 }
 
-function TransactionsTable({ rows, accountsById, categories, recurringGroups, organisations }) {
+function TransactionsTable({ rows, accountsById, categories, recurringGroups, organisations, receiptsByTx = {} }) {
 	const now = Date.now();
 	return (
 		// `overflow-x-auto` lets the table scroll horizontally on narrower
@@ -427,6 +460,11 @@ function TransactionsTable({ rows, accountsById, categories, recurringGroups, or
 										isIn ? "text-primary" : "text-destructive"
 									} ${isFee ? "text-xs" : ""}`}
 								>
+									{!isFee && !r.is_transfer && (
+										<span className="mr-1 align-middle">
+											<ReceiptsButton transaction={r} receipts={receiptsByTx[r.id]} />
+										</span>
+									)}
 									{isIn ? "+" : "−"}{fmtMinor(r.amount_minor)}
 								</td>
 							</tr>

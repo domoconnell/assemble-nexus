@@ -22,6 +22,7 @@ import { stripeBankProvider } from "@/lib/banking/providers/stripe.js";
 import { squareBankProvider } from "@/lib/banking/providers/square.js";
 import { getStripeSettings } from "@/db/queries/settings.js";
 import { syncBankAccount } from "@/lib/banking/sync.js";
+import { recordAuthorised } from "@/lib/banking/connection-reminders.js";
 
 async function gate() {
 	await requireServerSession({ redirectTo: "/auth/login" });
@@ -368,6 +369,7 @@ export async function authoriseMonzoAccountAction(input) {
 		.update(bank_account)
 		.set({ credentials: res.credentials })
 		.where(eq(bank_account.id, account.id));
+	await recordAuthorised(account);
 
 	const refreshed = { ...account, credentials: res.credentials };
 	const accountsRes = await listMonzoAccounts(refreshed);

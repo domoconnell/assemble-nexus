@@ -44,6 +44,9 @@ export default function BalanceChart({ series, defaultBucket = "day" }) {
 				label: labelFmts[bucket].format(d),
 				tooltipLabel: tooltipFmt.format(d),
 				cleared_minor: p.cleared_minor,
+				// An account didn't sync that day, so its last known
+				// balance is carried (see `carryForwardBalances`).
+				estimated: Boolean(p.estimated),
 			};
 		});
 	}, [series, bucket]);
@@ -123,7 +126,10 @@ export default function BalanceChart({ series, defaultBucket = "day" }) {
 									borderRadius: 8,
 									fontSize: 12,
 								}}
-								formatter={(value) => [formatGbp(value), "Balance"]}
+								formatter={(value, _name, item) => [
+									formatGbp(value),
+									item?.payload?.estimated ? "Balance (an account not synced; last known used)" : "Balance",
+								]}
 								labelFormatter={(_, payload) => payload?.[0]?.payload?.tooltipLabel ?? ""}
 							/>
 							<Area

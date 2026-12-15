@@ -27,6 +27,15 @@ export const bank_account = pgTable(
 		sort_order: integer("sort_order").default(0).notNull(),
 		last_synced_at: timestamp("last_synced_at", { withTimezone: true }),
 		last_sync_error: text("last_sync_error"),
+		// When the bank's consent runs out and the admin has to approve the
+		// connection again (Monzo: about 89 days after authorising, observed
+		// twice; the API docs don't say). Null for providers with keys that
+		// don't lapse. Drives the reminder emails and the /bank/renew page.
+		auth_expires_at: timestamp("auth_expires_at", { withTimezone: true }),
+		// Which expiry reminders went out for the current consent, as
+		// { "<stage>": ISO time }, so the daily run doesn't repeat one.
+		// Cleared whenever the account is authorised again.
+		auth_reminders_sent: jsonb("auth_reminders_sent").default({}).notNull(),
 		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().$onUpdate(() => new Date()).notNull(),
 		deletedAt: timestamp("deleted_at", { withTimezone: true }),

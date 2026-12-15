@@ -1,4 +1,5 @@
 import { runBankSync } from "@/lib/banking/sync.js";
+import { sendBankConnectionReminders } from "@/lib/banking/connection-reminders.js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,6 +9,9 @@ export const dynamic = "force-dynamic";
  * sync service iterates active bank_accounts and dispatches to each
  * account's provider plugin (Starling, Revolut, …) which handles its own
  * auth.
+ *
+ * Then emails staff about any connection that's about to lapse or has
+ * stopped (`sendBankConnectionReminders`).
  *
  * Auth: `Authorization: Bearer <CRON_SECRET>` OR `X-Cron-Secret: <CRON_SECRET>`.
  */
@@ -22,7 +26,14 @@ function authorized(req) {
 
 async function run() {
 	const results = await runBankSync();
-	return { ran_at: new Date().toISOString(), results };
+	// After the sync, so "down" means today's attempt failed too.
+	let reminders;
+	try {
+		reminders = await sendBankConnectionReminders();
+	} catch (err) {
+		reminders = { error: err?.message || String(err) };
+	}
+	return { ran_at: new Date().toISOString(), results, reminders };
 }
 
 export async function GET(req) {

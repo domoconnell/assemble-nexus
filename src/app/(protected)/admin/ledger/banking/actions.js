@@ -12,6 +12,7 @@ import { requireServerSession } from "@/utils/auth/server-guard.js";
 import { requireCurrentVenue } from "@/db/queries/venue.js";
 import { runBankSync } from "@/lib/banking/sync.js";
 import { autoMatchInboundTransactions } from "@/lib/banking/auto-match.js";
+import { createExpenseForTransaction } from "@/lib/banking/categorise.js";
 import { tenancy, tenancy_invoice } from "@/db/schema/entities/tenancy.js";
 import { booking_payment } from "@/db/schema/entities/booking_payment.js";
 import { booking as bookingTable } from "@/db/schema/entities/booking.js";
@@ -292,33 +293,14 @@ export async function categoriseTransactionAction(input) {
 		.limit(1);
 	if (!cat) throw new Error("Category not found for this venue.");
 
-	const ymdLondon = (d) => {
-		const fmt = new Intl.DateTimeFormat("en-CA", {
-			year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/London",
-		});
-		return fmt.format(d);
-	};
-	const dateString = ymdLondon(tx.transaction_time ?? tx.settled_at ?? new Date());
-
-	const [created] = await db
-		.insert(expense)
-		.values({
-			venue_id: venue.id,
-			kind: parsed.kind,
-			expense_category_id: parsed.expense_category_id,
-			date: dateString,
-			description: parsed.description.trim(),
-			amount_cents: tx.amount_minor,
-			vat_cents: parsed.vat_cents ?? 0,
-			supplier_name: parsed.supplier_name?.trim() || null,
-			notes: parsed.notes?.trim() || null,
-		})
-		.returning();
-
-	await db
-		.update(bank_transaction)
-		.set({ matched_to_id: created.id, matched_to_type: "expense" })
-		.where(eq(bank_transaction.id, tx.id));
+	const created = await createExpenseForTransaction(tx, {
+		kind: parsed.kind,
+		expense_category_id: parsed.expense_category_id,
+		description: parsed.description,
+		supplier_name: parsed.supplier_name,
+		notes: parsed.notes,
+		vat_cents: parsed.vat_cents ?? 0,
+	});
 
 	revalidatePath("/admin/ledger/banking");
 	revalidatePath("/admin/ledger/expenses");

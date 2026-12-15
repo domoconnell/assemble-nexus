@@ -6,6 +6,8 @@ import { bank_balance_snapshot } from "@/db/schema/entities/bank_balance_snapsho
 import { getProvider } from "./providers/index.js";
 import { getChurchTransferSettings } from "@/db/queries/settings.js";
 import { autoMatchInboundTransactions } from "./auto-match.js";
+import { autoCategoriseOutbound } from "./categorise.js";
+import { syncMonzoReceipts } from "./receipts.js";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_BACKFILL_DAYS = 400;
@@ -55,7 +57,7 @@ export async function syncBankAccount(account, { force = false } = {}) {
 	const from = force
 		? new Date(now.getTime() - MAX_BACKFILL_DAYS * ONE_DAY_MS)
 		: lastSyncedAt
-			? new Date(lastSyncedAt.getTime() - 2 * ONE_DAY_MS)
+			? new Date(lastSyncedAt.getTime() - (provider.resyncDays ?? 2) * ONE_DAY_MS)
 			: new Date(now.getTime() - MAX_BACKFILL_DAYS * ONE_DAY_MS);
 	const to = new Date(now.getTime() + 5 * 60 * 1000);
 
@@ -121,6 +123,17 @@ export async function syncBankAccount(account, { force = false } = {}) {
 		}
 	}
 
+	// 2b. Receipts both ways (Monzo only). Best-effort: a failed receipt
+	//     never fails the sync.
+	let receipts = null;
+	if (account.provider === "monzo") {
+		try {
+			receipts = await syncMonzoReceipts(account);
+		} catch (err) {
+			receipts = { error: err?.message || String(err) };
+		}
+	}
+
 	// 3. Capture a balance snapshot
 	const balance = await provider.fetchBalance(account);
 	if (balance.ok) {
@@ -148,6 +161,13 @@ export async function syncBankAccount(account, { force = false } = {}) {
 		});
 	}
 
+	// 4b. Days we missed while the connection was down get their balances
+	//     rebuilt from the transactions we've now caught up on.
+	let gap_filled = 0;
+	if (balance.ok && !force) {
+		gap_filled = await fillBalanceGaps(account);
+	}
+
 	// 5. Update account sync metadata + clear any error
 	await db
 		.update(bank_account)
@@ -168,6 +188,8 @@ export async function syncBankAccount(account, { force = false } = {}) {
 		inserted,
 		updated,
 		backfilled,
+		gap_filled,
+		receipts,
 		balance: balance.ok ? balance : null,
 		from: from.toISOString(),
 		to: to.toISOString(),
@@ -209,8 +231,18 @@ async function backfillBalanceFromTransactions(accountId, venueId, {
 	today,
 	daysBack = 360,
 }) {
-	const windowStart = startOfUtcDay(new Date(today.getTime() - daysBack * ONE_DAY_MS));
 	const endOfToday = endOfUtcDay(today);
+	// Start at the account's first transaction: before that we don't know
+	// the balance (the account may not have existed), and a made-up £0 is
+	// worse than no line at all.
+	const [first] = await db
+		.select({ at: sql`MIN(${bank_transaction.settled_at})` })
+		.from(bank_transaction)
+		.where(eq(bank_transaction.bank_account_id, accountId));
+	const firstAt = first?.at ? new Date(first.at) : today;
+	const windowStart = startOfUtcDay(
+		new Date(Math.max(today.getTime() - daysBack * ONE_DAY_MS, firstAt.getTime())),
+	);
 
 	const txs = await db
 		.select({
@@ -238,14 +270,14 @@ async function backfillBalanceFromTransactions(accountId, venueId, {
 	}
 	const startingBalance = currentClearedMinor - totalDeltaInWindow;
 
-	// Wipe any prior derived rows in the window so reruns don't pile up.
+	// Wipe every prior derived row so reruns don't pile up (rows are
+	// written as plain "derived"; "%-derived" covers older ones).
 	await db
 		.delete(bank_balance_snapshot)
 		.where(
 			and(
 				eq(bank_balance_snapshot.bank_account_id, accountId),
-				sql`${bank_balance_snapshot.source} LIKE '%-derived'`,
-				gte(bank_balance_snapshot.captured_at, windowStart),
+				sql`(${bank_balance_snapshot.source} = 'derived' OR ${bank_balance_snapshot.source} LIKE '%-derived')`,
 			),
 		);
 
@@ -278,6 +310,117 @@ async function backfillBalanceFromTransactions(accountId, venueId, {
 		await db.insert(bank_balance_snapshot).values(inserts.slice(i, i + 200));
 	}
 	return inserts.length;
+}
+
+const GAP_MS = 30 * 60 * 60 * 1000;
+
+/**
+ * Rebuild the end-of-day balances for days an account has no snapshot
+ * between two real ones (the bank connection was down). Works back from
+ * the snapshot after the gap: balance at the end of day D = that balance
+ * minus everything that happened after D. Monzo's balance moves when a
+ * payment is made, not when it settles, so we key off the transaction
+ * time. Written as `source = 'derived'`; days that already have a
+ * snapshot are left alone, so it's safe to run on every sync.
+ *
+ * Returns the number of days filled.
+ */
+export async function fillBalanceGaps(account, { daysBack = 180 } = {}) {
+	const since = new Date(Date.now() - daysBack * ONE_DAY_MS);
+	const snaps = await db
+		.select({
+			cleared_minor: bank_balance_snapshot.cleared_minor,
+			currency: bank_balance_snapshot.currency,
+			source: bank_balance_snapshot.source,
+			captured_at: bank_balance_snapshot.captured_at,
+		})
+		.from(bank_balance_snapshot)
+		.where(
+			and(
+				eq(bank_balance_snapshot.bank_account_id, account.id),
+				gte(bank_balance_snapshot.captured_at, since),
+			),
+		)
+		.orderBy(asc(bank_balance_snapshot.captured_at));
+	const haveDay = new Set(snaps.map((s) => utcDayKey(new Date(s.captured_at))));
+	const real = snaps.filter((s) => !String(s.source).endsWith("derived"));
+
+	const inserts = [];
+	for (let i = 1; i < real.length; i++) {
+		const before = new Date(real[i - 1].captured_at);
+		const after = real[i];
+		const afterAt = new Date(after.captured_at);
+		if (afterAt - before < GAP_MS) continue;
+
+		const days = [];
+		for (
+			let d = startOfUtcDay(new Date(before.getTime() + ONE_DAY_MS));
+			endOfUtcDay(d) < afterAt;
+			d = new Date(d.getTime() + ONE_DAY_MS)
+		) {
+			if (!haveDay.has(utcDayKey(d))) days.push(d);
+		}
+		if (days.length === 0) continue;
+
+		const txs = await db
+			.select({
+				direction: bank_transaction.direction,
+				amount_minor: bank_transaction.amount_minor,
+				at: sql`COALESCE(${bank_transaction.transaction_time}, ${bank_transaction.settled_at})`,
+			})
+			.from(bank_transaction)
+			.where(
+				and(
+					eq(bank_transaction.bank_account_id, account.id),
+					sql`COALESCE(${bank_transaction.transaction_time}, ${bank_transaction.settled_at}) > ${endOfUtcDay(days[0]).toISOString()}`,
+					sql`COALESCE(${bank_transaction.transaction_time}, ${bank_transaction.settled_at}) <= ${afterAt.toISOString()}`,
+				),
+			);
+		for (const d of days) {
+			const eod = endOfUtcDay(d);
+			let later = 0;
+			for (const t of txs) {
+				if (new Date(t.at) <= eod) continue;
+				later += t.direction === "IN" ? t.amount_minor : -t.amount_minor;
+			}
+			const value = after.cleared_minor - later;
+			inserts.push({
+				venue_id: account.venue_id,
+				bank_account_id: account.id,
+				cleared_minor: value,
+				effective_minor: value,
+				pending_minor: 0,
+				currency: after.currency,
+				source: "derived",
+				captured_at: eod,
+			});
+		}
+	}
+	for (let i = 0; i < inserts.length; i += 200) {
+		await db.insert(bank_balance_snapshot).values(inserts.slice(i, i + 200));
+	}
+	return inserts.length;
+}
+
+/**
+ * Load an account and refresh its token if it needs it, for one-off API
+ * calls outside a sync (pushing a receipt the moment it's added).
+ */
+export async function loadFreshAccount(accountId) {
+	const [account] = await db
+		.select()
+		.from(bank_account)
+		.where(and(eq(bank_account.id, accountId), isNull(bank_account.deletedAt)))
+		.limit(1);
+	if (!account) return null;
+	const provider = getProvider(account.provider);
+	if (!provider.refreshCredentials) return account;
+	const refreshed = await provider.refreshCredentials(account);
+	if (refreshed && refreshed !== account) {
+		await persistCredentials(account.id, refreshed.credentials);
+		return refreshed;
+	}
+	return account;
 }
 
 const TRANSFER_PAIR_WINDOW_MS = 5 * 24 * 60 * 60 * 1000;
@@ -478,7 +621,8 @@ export async function runBankSync({ venueId, force = false } = {}) {
 	for (const v of venueIds) {
 		try {
 			const r = await autoMatchInboundTransactions(v);
-			matchResults.push({ venue_id: v, ...r });
+			const outbound = await autoCategoriseOutbound(v);
+			matchResults.push({ venue_id: v, ...r, outbound });
 		} catch (err) {
 			matchResults.push({
 				venue_id: v,
