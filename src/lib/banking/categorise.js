@@ -1,7 +1,8 @@
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/db/index.js";
 import { bank_transaction } from "@/db/schema/entities/bank_transaction.js";
 import { expense } from "@/db/schema/entities/expense.js";
+import { bank_transaction_attachment } from "@/db/schema/entities/bank_transaction_attachment.js";
 import { recurring_cost_item } from "@/db/schema/entities/recurring_cost_item.js";
 import { expense_category } from "@/db/schema/entities/expense_category.js";
 import { learnPayeeRules, payeeKeys, ruleFor } from "./match-rules.js";
@@ -16,7 +17,8 @@ function ymdLondon(d) {
  * Record a bank line as a variable expense: create the `expense` row from
  * the line's amount and date, then link the line to it. Shared by the
  * Categorise dialog and the "same payee as last time" pass, so both write
- * the same shape.
+ * the same shape. The line's first receipt, if it has one, goes on the
+ * expense.
  */
 export async function createExpenseForTransaction(tx, {
 	kind = "spend",
@@ -27,6 +29,23 @@ export async function createExpenseForTransaction(tx, {
 	vat_cents = 0,
 	attachment_file_id = null,
 }) {
+	// The line's receipt (pulled from Monzo or added on the Banking page)
+	// becomes the expense's receipt, so the Expenses page has it too.
+	if (!attachment_file_id) {
+		const [receipt] = await db
+			.select({ file_id: bank_transaction_attachment.file_id })
+			.from(bank_transaction_attachment)
+			.where(
+				and(
+					eq(bank_transaction_attachment.bank_transaction_id, tx.id),
+					isNull(bank_transaction_attachment.deletedAt),
+					isNotNull(bank_transaction_attachment.file_id),
+				),
+			)
+			.orderBy(asc(bank_transaction_attachment.createdAt))
+			.limit(1);
+		attachment_file_id = receipt?.file_id ?? null;
+	}
 	const [created] = await db
 		.insert(expense)
 		.values({
