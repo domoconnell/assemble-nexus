@@ -330,7 +330,7 @@ function renderRow(l, idx, showReductionColumns, total) {
 				C_WIDTHS.reduction,
 				reduction === 0
 					? "—"
-					: `${reduction > 0 ? "−" : "+"}${fmtGbp(Math.abs(reduction))}`,
+					: `${reduction > 0 ? "-" : "+"}${fmtGbp(Math.abs(reduction))}`,
 				{ alignRight: true, colour: reductionColor, last: true },
 			)
 			: null,
@@ -420,10 +420,27 @@ function buildFooterRows({
 				valueCell(C_WIDTHS.standardSub, fmtGbp(reducedTotalEffective), cellStrong, { last: true }),
 			),
 		);
+		// Without this row the total drops from the subtotal to the fixed
+		// fee with nothing on the page to say why.
+		rows.push(
+			React.createElement(
+				View,
+				{ key: "ftr-ffa", style: ROW_HEIGHT_STYLE },
+				pad(C_WIDTHS.room, { ...cellBase }),
+				pad(C_WIDTHS.basis, { ...cellBase }),
+				labelCell(C_WIDTHS.rate + C_WIDTHS.qty, "Fixed fee adjustment"),
+				valueCell(
+					C_WIDTHS.standardSub,
+					`${fixedFeeAdjustment > 0 ? "-" : "+"}${fmtGbp(Math.abs(fixedFeeAdjustment))}`,
+					fixedFeeAdjustment > 0 ? styles.primary : fixedFeeAdjustment < 0 ? styles.destructive : null,
+					{ last: true },
+				),
+			),
+		);
 	}
 
 	if (hasFixedFeeAdjustment && showReductionColumns) {
-		const sign = fixedFeeAdjustment > 0 ? "−" : "+";
+		const sign = fixedFeeAdjustment > 0 ? "-" : "+";
 		const colour =
 			fixedFeeAdjustment > 0
 				? styles.primary
@@ -457,18 +474,29 @@ function buildFooterRows({
 					{ borderTopWidth: 1, borderTopColor: "#cbd5e1" },
 				],
 			},
-			pad(C_WIDTHS.room, { ...cellBase }),
-			pad(C_WIDTHS.basis, { ...cellBase }),
-			pad(C_WIDTHS.rate, { ...cellBase }),
-			pad(C_WIDTHS.qty, { ...cellBase }),
-			labelCell(C_WIDTHS.standardSub + C_WIDTHS.override, "Grand total", cellStrong),
-			valueCell(C_WIDTHS.reducedSub, fmtGbp(grandTotalEffective), cellStrong),
-			pad(C_WIDTHS.reduction, { ...cellBase, borderRightWidth: 0 }),
+			// The simple layout has no Override/Reduced columns, so the
+			// total sits under Subtotal rather than out to the right.
+			...(showReductionColumns
+				? [
+					pad(C_WIDTHS.room, { ...cellBase }),
+					pad(C_WIDTHS.basis, { ...cellBase }),
+					pad(C_WIDTHS.rate, { ...cellBase }),
+					pad(C_WIDTHS.qty, { ...cellBase }),
+					labelCell(C_WIDTHS.standardSub + C_WIDTHS.override, "Grand total", cellStrong),
+					valueCell(C_WIDTHS.reducedSub, fmtGbp(grandTotalEffective), cellStrong),
+					pad(C_WIDTHS.reduction, { ...cellBase, borderRightWidth: 0 }),
+				]
+				: [
+					pad(C_WIDTHS.room, { ...cellBase }),
+					pad(C_WIDTHS.basis, { ...cellBase }),
+					labelCell(C_WIDTHS.rate + C_WIDTHS.qty, "Grand total", cellStrong),
+					valueCell(C_WIDTHS.standardSub, fmtGbp(grandTotalEffective), cellStrong, { last: true }),
+				]),
 		),
 	);
 
 	if (hasReduction && showReductionColumns) {
-		const sign = totalReduction > 0 ? "−" : "+";
+		const sign = totalReduction > 0 ? "-" : "+";
 		const colour = totalReduction > 0 ? styles.primary : styles.destructive;
 		rows.push(
 			React.createElement(

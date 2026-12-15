@@ -258,6 +258,22 @@ export const EMAIL_TEMPLATES = {
 		},
 	},
 
+	"tenancy-invoice-paid": {
+		templateId: "d-59a16669a8764a5c8d4780ecbf7bf6d0",
+		description: "A tenancy invoice that's already paid, sent as a record (e.g. a resend after a DD collection). Same fields as tenancy-invoice; the rendered PDF is attached.",
+		audience: "delegate",
+		fields: {
+			venue_name: "Public venue name.",
+			first_name: "Tenant contact's first name (may be empty).",
+			organisation_name: "Tenant organisation name.",
+			reference: "Invoice reference, e.g. TI-2026-FKIK.",
+			period: "Human-readable period, e.g. 'June 2026'.",
+			amount: "Pre-formatted amount, e.g. '£515.00'.",
+			paid: "Boolean - always true for this template.",
+			paid_label: "Pre-formatted, e.g. 'Paid by Direct Debit, 1 September 2026'.",
+		},
+	},
+
 	"tenancy-dd-setup": {
 		templateId: "d-a3096cfcc2b34ccfb49d746231dd88cd",
 		description: "Stand-alone direct-debit setup nudge. Used when an admin wants to send just the DD link (e.g. agreement already signed in person, or DD mandate needs replacing without re-issuing the agreement).",

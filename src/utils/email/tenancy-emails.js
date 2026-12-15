@@ -163,9 +163,9 @@ function periodLabel(periodYm) {
  * the recipient gets a self-contained record. Strict: throws if the email
  * can't be sent, because every caller needs to know.
  *
- * The wording follows the invoice's payment state: a paid invoice reads as
- * a receipt, one with a DD charge in flight says we're collecting it, and
- * anything else is simply due.
+ * The wording follows the invoice's payment state: a paid invoice goes out
+ * on its own template as a record, one with a DD charge in flight says
+ * we're collecting it, and anything else is simply due.
  */
 export async function sendTenancyInvoiceEmail({
 	tenancy,
@@ -194,7 +194,7 @@ export async function sendTenancyInvoiceEmail({
 		].filter(Boolean).join(", ")
 		: "";
 	await safeSend(
-		"tenancy-invoice",
+		state.paid ? "tenancy-invoice-paid" : "tenancy-invoice",
 		contactEmail,
 		{
 			venue_name: venue?.name ?? "",
