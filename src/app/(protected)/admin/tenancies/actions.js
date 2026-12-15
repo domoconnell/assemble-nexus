@@ -41,7 +41,6 @@ import {
 	sendTenancyAgreementSendEmail,
 	sendTenancyAgreementCancelledEmail,
 	sendTenancyWelcomeEmail,
-	sendTenancyInvoiceEmail,
 } from "@/utils/email/tenancy-emails.js";
 import {
 	listUnmatchedInboundTransactions,
@@ -49,8 +48,7 @@ import {
 	clearBankTransactionMatch,
 	getBankTransactionMatchedTo,
 } from "@/db/queries/bank.js";
-import { buildTenancyInvoicePdfBuffer } from "@/lib/tenancies/invoice-pdf.js";
-import { getVenueById } from "@/db/queries/venue.js";
+import { emailTenancyInvoice } from "@/lib/tenancies/invoice-email.js";
 
 const WeekdaySchema = z.enum(["SU", "MO", "TU", "WE", "TH", "FR", "SA"]);
 const TimeSchema = z.string().regex(/^\d{2}:\d{2}$/);
@@ -707,33 +705,8 @@ export async function chargeTenancyInvoiceAction(invoiceId) {
  */
 export async function sendTenancyInvoiceAction(invoiceId) {
 	const venue = await gate();
-	const inv = await getInvoiceById(invoiceId, { venueId: venue.id });
-	if (!inv) throw new Error("Invoice not found.");
-	const t = await getTenancyById(inv.tenancy_id, { venueId: venue.id });
-	if (!t) throw new Error("Tenancy not found.");
-	if (!t.contact_email) {
-		throw new Error(
-			"No contact email on this tenancy. Add a primary contact on the organisation first.",
-		);
-	}
-	const [lines, venueRow] = await Promise.all([
-		(await import("@/db/queries/tenancies.js")).listInvoiceLines(inv.id),
-		getVenueById(venue.id),
-	]);
-	const pdfBuffer = await buildTenancyInvoicePdfBuffer({
-		invoice: inv,
-		lines,
-		tenancy: t,
-		venue: venueRow ?? venue,
-	});
-	await sendTenancyInvoiceEmail({
-		tenancy: t,
-		invoice: inv,
-		contactEmail: t.contact_email,
-		contactFirstName: t.contact_first_name,
-		pdfBuffer,
-	});
-	revalidatePath(`/admin/tenancies/${inv.tenancy_id}`);
+	const { invoice } = await emailTenancyInvoice({ invoiceId, venueId: venue.id });
+	revalidatePath(`/admin/tenancies/${invoice.tenancy_id}`);
 	return { ok: true };
 }
 

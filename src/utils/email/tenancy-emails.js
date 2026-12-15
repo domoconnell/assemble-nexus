@@ -1,18 +1,30 @@
 import { sendTemplate } from "./email.service.js";
 import { getEmailTemplate } from "./templates.js";
 import { getVenueById } from "@/db/queries/venue.js";
+import { tenancyInvoicePaymentState } from "@/lib/tenancies/invoice-state.js";
 
 function baseUrl() {
 	return (process.env.BASE_URL || "").replace(/\/$/, "");
 }
 
-async function safeSend(templateKey, to, data, { attachments } = {}) {
-	if (!to) return;
+/**
+ * Send a template, never letting an email problem break the flow that
+ * triggered it. Pass `strict` where the email IS the point (an admin
+ * clicking "Send", the invoice run): a missing recipient, an unwired
+ * template or a SendGrid rejection then throws, so the caller can report
+ * it instead of claiming the email went.
+ */
+async function safeSend(templateKey, to, data, { attachments, strict = false } = {}) {
+	if (!to) {
+		if (strict) throw new Error("No email address to send to.");
+		return;
+	}
 	// Templates without a SendGrid id yet are expected during dev; skip
 	// silently rather than spamming console.error on every flow that
 	// touches them. Real send failures still log.
 	const entry = getEmailTemplate(templateKey);
 	if (!entry.templateId) {
+		if (strict) throw new Error(`Email template "${templateKey}" is not set up in SendGrid.`);
 		console.info(`[email:${templateKey}] not wired in SendGrid yet - skipping send.`);
 		return;
 	}
@@ -20,6 +32,7 @@ async function safeSend(templateKey, to, data, { attachments } = {}) {
 		await sendTemplate(templateKey, to, data, attachments ? { attachments } : undefined);
 	} catch (err) {
 		console.error(`[email:${templateKey}]`, err?.message || err);
+		if (strict) throw err;
 	}
 }
 
@@ -146,8 +159,13 @@ function periodLabel(periodYm) {
 }
 
 /**
- * Email an issued tenancy invoice to the tenant. Attaches the rendered
- * PDF so the recipient gets a self-contained record.
+ * Email a tenancy invoice to the tenant with the rendered PDF attached so
+ * the recipient gets a self-contained record. Strict: throws if the email
+ * can't be sent, because every caller needs to know.
+ *
+ * The wording follows the invoice's payment state: a paid invoice reads as
+ * a receipt, one with a DD charge in flight says we're collecting it, and
+ * anything else is simply due.
  */
 export async function sendTenancyInvoiceEmail({
 	tenancy,
@@ -168,11 +186,13 @@ export async function sendTenancyInvoiceEmail({
 		]
 		: undefined;
 
-	const autoBilled = !!(
-		tenancy.auto_bill_via_dd &&
-		tenancy.org_direct_debit_ready_at &&
-		tenancy.org_direct_debit_mandate_id
-	);
+	const state = tenancyInvoicePaymentState(invoice);
+	const paidLabel = state.paid
+		? [
+			state.paidByDirectDebit ? "Paid by Direct Debit" : "Paid",
+			state.paidAt ? dateFmt.format(state.paidAt) : null,
+		].filter(Boolean).join(", ")
+		: "";
 	await safeSend(
 		"tenancy-invoice",
 		contactEmail,
@@ -186,9 +206,11 @@ export async function sendTenancyInvoiceEmail({
 			due_label: invoice.issued_at
 				? `Issued ${dateFmt.format(new Date(invoice.issued_at))}`
 				: "on receipt",
-			auto_billed: autoBilled,
+			auto_billed: state.collecting,
+			paid: state.paid,
+			paid_label: paidLabel,
 		},
-		attachments ? { attachments } : undefined,
+		{ attachments, strict: true },
 	);
 }
 

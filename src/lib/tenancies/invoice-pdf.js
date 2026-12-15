@@ -10,6 +10,7 @@ import {
 	StyleSheet,
 	renderToBuffer,
 } from "@react-pdf/renderer";
+import { tenancyInvoicePaymentState } from "./invoice-state.js";
 
 const LOGO_PATH = path.join(process.cwd(), "public", "assembly-rooms-black.png");
 
@@ -101,6 +102,7 @@ const styles = StyleSheet.create({
 		lineHeight: 1,
 	},
 	bigTotalPeriod: { fontSize: 10, color: "#64748b" },
+	bigTotalPaid: { fontSize: 10, color: "#0f766e", fontFamily: "Helvetica-Bold", marginTop: 4 },
 	subRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 8, gap: 10, flexWrap: "wrap" },
 	subCell: { flexDirection: "column" },
 	subLabel: { fontSize: 7, letterSpacing: 1.5, textTransform: "uppercase", color: "#94a3b8" },
@@ -508,6 +510,7 @@ export async function buildTenancyInvoicePdfBuffer({ invoice, lines, tenancy, ve
 	// If no line has a reduction, collapse Override/Reduced/Reduction
 	// columns and call the standard subtotal just "Subtotal".
 	const showReductionColumns = lines.some((l) => (l.discount_cents ?? 0) !== 0);
+	const payment = tenancyInvoicePaymentState(invoice);
 
 	const doc = React.createElement(
 		Document,
@@ -557,13 +560,27 @@ export async function buildTenancyInvoicePdfBuffer({ invoice, lines, tenancy, ve
 			React.createElement(
 				View,
 				{ style: styles.bigTotalBlock, wrap: false },
-				React.createElement(Text, { style: styles.bigTotalLabel }, "Amount due"),
+				React.createElement(
+					Text,
+					{ style: styles.bigTotalLabel },
+					payment.paid ? "Amount paid" : "Amount due",
+				),
 				React.createElement(
 					View,
 					{ style: styles.bigTotalValueWrap },
 					React.createElement(Text, { style: styles.bigTotalValue }, fmtGbp(grandTotalEffective)),
 				),
 				React.createElement(Text, { style: styles.bigTotalPeriod }, `for ${period}`),
+				payment.paid
+					? React.createElement(
+						Text,
+						{ style: styles.bigTotalPaid },
+						[
+							payment.paidByDirectDebit ? "Paid by Direct Debit" : "Paid",
+							payment.paidAt ? dateFmt.format(payment.paidAt) : null,
+						].filter(Boolean).join(", "),
+					)
+					: null,
 			),
 
 			React.createElement(

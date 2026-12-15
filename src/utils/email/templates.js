@@ -242,7 +242,7 @@ export const EMAIL_TEMPLATES = {
 
 	"tenancy-invoice": {
 		templateId: "d-e3d7e7970c614ebe9906796952359b29",
-		description: "Sent when an admin clicks 'Send' on a tenancy invoice. The rendered invoice PDF is attached.",
+		description: "Sent when the daily run issues a tenancy invoice, and when an admin clicks 'Send' on one. The rendered invoice PDF is attached.",
 		audience: "delegate",
 		fields: {
 			venue_name: "Public venue name.",
@@ -252,7 +252,9 @@ export const EMAIL_TEMPLATES = {
 			period: "Human-readable period, e.g. 'June 2026'.",
 			amount: "Pre-formatted amount, e.g. '£515.00'.",
 			due_label: "Pre-formatted due date or 'on receipt'.",
-			auto_billed: "Boolean - true when this invoice will be auto-charged via DD. Use with {{#if auto_billed}}.",
+			auto_billed: "Boolean - true when a DD charge for this invoice is in flight. Use with {{#if auto_billed}}.",
+			paid: "Boolean - true when the invoice is already paid (sent as a record). Use with {{#if paid}}.",
+			paid_label: "Pre-formatted, e.g. 'Paid by Direct Debit, 1 September 2026'. Empty when unpaid.",
 		},
 	},
 

@@ -13,6 +13,7 @@ import { computeInvoiceForMonth } from "./billing.js";
 import { getActiveDdDriver } from "./dd-driver.js";
 import { listRoomRackHourlyRates } from "@/db/queries/room-rack-rates.js";
 import { updateInvoice } from "@/db/queries/tenancies.js";
+import { emailTenancyInvoice } from "./invoice-email.js";
 
 function pad(n) {
 	return String(n).padStart(2, "0");
@@ -237,7 +238,7 @@ function periodsBetween(startYm, endYm) {
  * that class of bug.
  *
  * Runs regardless of `today`'s date-of-month; still safe to call
- * daily.
+ * daily. Each invoice it issues is emailed to the tenant.
  */
 export async function issueTenancyInvoicesForToday(venueId, today = new Date()) {
 	const todayYm = periodYmFor(today);
@@ -318,6 +319,19 @@ export async function issueTenancyInvoicesForToday(venueId, today = new Date()) 
 					issuedAt: today,
 					attemptAutoBill: true,
 				});
+				// Every issued invoice goes to the tenant, DD or not, after
+				// the charge so the email can say it's being collected. An
+				// email failure leaves the invoice issued; it's reported in
+				// the run summary and can be resent from the tenancy page.
+				let emailed = false;
+				let emailError = null;
+				try {
+					await emailTenancyInvoice({ invoiceId: result.invoice.id, venueId });
+					emailed = true;
+				} catch (err) {
+					emailError = err?.message || String(err);
+					console.error(`[tenancy-invoice-email] ${t.id}:`, emailError);
+				}
 				results.push({
 					tenancy_id: t.id,
 					period: periodYm,
@@ -327,6 +341,8 @@ export async function issueTenancyInvoicesForToday(venueId, today = new Date()) 
 					sessions: result.sessions,
 					charge: result.charge,
 					charge_error: result.charge_error,
+					emailed,
+					email_error: emailError,
 				});
 			} catch (err) {
 				if (err?.code) {
