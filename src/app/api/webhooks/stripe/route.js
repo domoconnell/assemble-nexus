@@ -165,7 +165,10 @@ async function handlePaymentIntentSucceeded(event) {
 
 	// Tenancy invoices: identified by metadata.tenancy_invoice_id on the
 	// payment intent we created when issuing the Bacs charge. Flip
-	// status to paid using the event's settlement timestamp.
+	// status to paid using the event's settlement timestamp, and move
+	// dd_charge_status on from the `processing` it was stamped with at
+	// submission - otherwise the admin badge reads "DD · processing" on
+	// an invoice that cleared days ago.
 	const tenancyInvoiceId = pi.metadata?.tenancy_invoice_id;
 	if (tenancyInvoiceId) {
 		const [inv] = await db
@@ -173,12 +176,17 @@ async function handlePaymentIntentSucceeded(event) {
 			.from(tenancy_invoice)
 			.where(eq(tenancy_invoice.id, tenancyInvoiceId))
 			.limit(1);
-		if (inv && inv.status !== "paid") {
-			const paid_at = event.created ? new Date(event.created * 1000) : new Date();
-			await db
-				.update(tenancy_invoice)
-				.set({ status: "paid", paid_at })
-				.where(eq(tenancy_invoice.id, inv.id));
+		if (!inv) return;
+		const patch = {};
+		if (inv.status !== "paid") {
+			patch.status = "paid";
+			patch.paid_at = event.created ? new Date(event.created * 1000) : new Date();
+		}
+		if (inv.stripe_payment_intent_id === pi.id && inv.dd_charge_status !== "succeeded") {
+			patch.dd_charge_status = "succeeded";
+		}
+		if (Object.keys(patch).length > 0) {
+			await db.update(tenancy_invoice).set(patch).where(eq(tenancy_invoice.id, inv.id));
 		}
 		return;
 	}
@@ -323,10 +331,14 @@ async function handlePaymentIntentFailed(event) {
 	const note = `[${stamp}] Bacs charge failed: ${reason}`;
 	const merged = inv.notes ? `${inv.notes}\n${note}` : note;
 
-	await db
-		.update(tenancy_invoice)
-		.set({ notes: merged })
-		.where(eq(tenancy_invoice.id, inv.id));
+	// Marking the charge failed is what surfaces the failed-DD callout on
+	// the tenancy page and re-enables "Take by direct debit" for a retry.
+	// Only for the charge we last submitted, so a late failure on an
+	// older intent can't clobber a newer one.
+	const patch = { notes: merged };
+	if (inv.stripe_payment_intent_id === pi.id) patch.dd_charge_status = "failed";
+
+	await db.update(tenancy_invoice).set(patch).where(eq(tenancy_invoice.id, inv.id));
 }
 
 /**
