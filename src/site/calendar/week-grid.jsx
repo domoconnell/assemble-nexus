@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { KIND_COLOUR, londonDayKey, pad, timeFmt } from "./_helpers";
+import { KIND_COLOUR, londonDayKey, pad, timeFmt } from "./helpers";
 
 const dayLabelFmt = new Intl.DateTimeFormat("en-GB", {
 	weekday: "short", day: "numeric", month: "short", timeZone: "Europe/London",
@@ -37,7 +37,12 @@ function londonComponents(date) {
 	};
 }
 
-export default function WeekGrid({ anchor, items, todayYmd }) {
+/**
+ * `onSlotClick(ymd, "HH:00")`, when given, turns each empty hour into a
+ * button - the church portal uses it to start a booking at that time.
+ * Items with an `href` render as links.
+ */
+export default function WeekGrid({ anchor, items, todayYmd, onSlotClick }) {
 	const weekStart = startOfWeekMonday(anchor);
 	const days = Array.from({ length: 7 }, (_, i) => {
 		const d = new Date(weekStart);
@@ -101,13 +106,24 @@ export default function WeekGrid({ anchor, items, todayYmd }) {
 							className="border-r last:border-r-0 relative"
 							style={{ height: totalHeight }}
 						>
-							{HOURS.map((h) => (
-								<div
-									key={h}
-									className="border-b"
-									style={{ height: ROW_HEIGHT_PX }}
-								/>
-							))}
+							{HOURS.map((h) =>
+								onSlotClick ? (
+									<button
+										key={h}
+										type="button"
+										onClick={() => onSlotClick(dayKey, `${pad(h)}:00`)}
+										className="block w-full border-b hover:bg-primary/5 focus-visible:bg-primary/10 outline-none"
+										style={{ height: ROW_HEIGHT_PX }}
+										aria-label={`Book ${dayKey} at ${pad(h)}:00`}
+									/>
+								) : (
+									<div
+										key={h}
+										className="border-b"
+										style={{ height: ROW_HEIGHT_PX }}
+									/>
+								),
+							)}
 							{dayItems.map(({ it, startHour, endHour }) => {
 								const top = Math.max(0, (startHour - HOUR_START) * ROW_HEIGHT_PX);
 								const height = Math.max(
@@ -134,7 +150,7 @@ export default function WeekGrid({ anchor, items, todayYmd }) {
 										)}
 									</>
 								);
-								if (it.kind === "event" && it.href) {
+								if (it.href) {
 									return (
 										<Link
 											key={it.id}

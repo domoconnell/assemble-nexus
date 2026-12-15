@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { KIND_COLOUR, KIND_DOT, pad, groupItemsByDay, timeFmt } from "./_helpers";
+import { KIND_COLOUR, KIND_DOT, pad, groupItemsByDay, timeFmt } from "./helpers";
 
 const dayHeaderFmt = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -25,7 +25,8 @@ function buildGrid(anchor) {
 	return { days, monthIndex: anchor.getUTCMonth() };
 }
 
-export default function MonthGrid({ anchor, items, todayYmd }) {
+/** `onDayClick(ymd)`, when given, makes each day's number a button. */
+export default function MonthGrid({ anchor, items, todayYmd, onDayClick }) {
 	const { days, monthIndex } = buildGrid(anchor);
 	const byDay = groupItemsByDay(items);
 
@@ -52,11 +53,24 @@ export default function MonthGrid({ anchor, items, todayYmd }) {
 							<div className={`text-xs flex items-baseline gap-1.5 ${
 								inMonth ? "" : "text-muted-foreground/60"
 							}`}>
-								<span className={`${
-									isToday ? "inline-flex w-5 h-5 rounded-full bg-primary text-primary-foreground items-center justify-center font-medium" : ""
-								}`}>
-									{d.getUTCDate()}
-								</span>
+								{onDayClick ? (
+									<button
+										type="button"
+										onClick={() => onDayClick(ymd)}
+										className={`inline-flex min-w-5 h-5 px-1 rounded-full items-center justify-center hover:bg-primary/15 ${
+											isToday ? "bg-primary text-primary-foreground font-medium hover:bg-primary/90" : ""
+										}`}
+										aria-label={`Open the week of ${ymd}`}
+									>
+										{d.getUTCDate()}
+									</button>
+								) : (
+									<span className={`${
+										isToday ? "inline-flex w-5 h-5 rounded-full bg-primary text-primary-foreground items-center justify-center font-medium" : ""
+									}`}>
+										{d.getUTCDate()}
+									</span>
+								)}
 								{dayItems.length > 3 && (
 									<span className="text-[10px] text-muted-foreground">
 										{dayItems.length}
@@ -87,7 +101,7 @@ export default function MonthGrid({ anchor, items, todayYmd }) {
 										</>
 									);
 									const titleAttr = `${it.title}${roomNames.length ? " · " + roomNames.join(", ") : ""}`;
-									if (it.kind === "event" && it.href) {
+									if (it.href) {
 										return (
 											<Link
 												key={it.id}

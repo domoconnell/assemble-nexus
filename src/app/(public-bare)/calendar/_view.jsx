@@ -3,9 +3,9 @@
 import { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/shadcn/components/ui/button";
-import MonthGrid from "./_month-grid";
-import WeekGrid from "./_week-grid";
-import YearHeatmap from "./_year-heatmap";
+import MonthGrid from "@/site/calendar/month-grid";
+import WeekGrid from "@/site/calendar/week-grid";
+import YearHeatmap from "@/site/calendar/year-heatmap";
 import SubscribeButton from "./_subscribe-button";
 
 const monthFmt = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });

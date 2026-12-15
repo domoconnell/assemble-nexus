@@ -44,6 +44,14 @@ export const room_blockout = pgTable(
 
 		created_by_user_id: uuid("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
 
+		// Church bookings made through the /assemble portal. `booked_by` is
+		// whoever last made or changed it there (they get the confirmation
+		// emails); the contact is the person running it on the day, who is
+		// copied in when given. Admin-made church events leave these null.
+		booked_by_user_id: uuid("booked_by_user_id").references(() => user.id, { onDelete: "set null" }),
+		contact_name: text("contact_name"),
+		contact_email: text("contact_email"),
+
 		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 		updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().$onUpdate(() => new Date()).notNull(),
 		deletedAt: timestamp("deleted_at", { withTimezone: true }),

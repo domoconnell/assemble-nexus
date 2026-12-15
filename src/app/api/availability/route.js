@@ -7,6 +7,7 @@ import {
 	findConflictingSegments,
 	findConflictingEvents,
 	findConflictingBlockouts,
+	findConflictingTenancySessions,
 } from "@/db/queries/bookings.js";
 
 export const runtime = "nodejs";
@@ -52,7 +53,7 @@ export async function POST(request) {
 	const expandedStart = new Date(startsAt.getTime() - bufferMs);
 	const expandedEnd = new Date(endsAt.getTime() + bufferMs);
 
-	const [segmentConflicts, eventConflicts, blockoutConflicts] = await Promise.all([
+	const [segmentConflicts, eventConflicts, blockoutConflicts, sessionConflicts] = await Promise.all([
 		findConflictingSegments({
 			roomId: r.id,
 			startsAt: expandedStart,
@@ -65,6 +66,11 @@ export async function POST(request) {
 			endsAt: expandedEnd,
 		}),
 		findConflictingBlockouts({
+			roomId: r.id,
+			startsAt: expandedStart,
+			endsAt: expandedEnd,
+		}),
+		findConflictingTenancySessions({
 			roomId: r.id,
 			startsAt: expandedStart,
 			endsAt: expandedEnd,
@@ -96,6 +102,12 @@ export async function POST(request) {
 			ends_at: b.ends_at,
 			blockout_id: b.id,
 			is_public: b.is_public,
+		})),
+		...sessionConflicts.map((t) => ({
+			kind: "tenancy",
+			label: "Regular hire",
+			starts_at: t.starts_at,
+			ends_at: t.ends_at,
 		})),
 	].sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
 

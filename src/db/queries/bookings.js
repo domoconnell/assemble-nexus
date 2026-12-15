@@ -666,9 +666,40 @@ export async function getSucceededIntentForBooking(bookingId) {
 	return rows[0] ?? null;
 }
 
-const BLOCKING_STATUSES = ["pending", "approved", "confirmed", "completed"];
+export const BLOCKING_STATUSES = ["pending", "approved", "confirmed", "completed"];
 
-const BLOCKING_EVENT_STATUSES = ["draft", "pending_review", "published"];
+export const BLOCKING_EVENT_STATUSES = ["draft", "pending_review", "published"];
+
+/**
+ * Scheduled tenancy sessions on the given room overlapping [startsAt,
+ * endsAt). Regular hirers' slots live here rather than as booking
+ * segments, so without this check a one-off booking could land on top of
+ * a tenant's weekly session.
+ */
+export async function findConflictingTenancySessions({ roomId, startsAt, endsAt }) {
+	return db
+		.select({
+			id: tenancy_session.id,
+			tenancy_id: tenancy_session.tenancy_id,
+			starts_at: tenancy_session.starts_at,
+			ends_at: tenancy_session.ends_at,
+		})
+		.from(tenancy_session)
+		.innerJoin(tenancy, eq(tenancy_session.tenancy_id, tenancy.id))
+		.innerJoin(tenancy_line, eq(tenancy_session.tenancy_line_id, tenancy_line.id))
+		.where(
+			and(
+				eq(tenancy_line.room_id, roomId),
+				eq(tenancy_session.status, "scheduled"),
+				isNull(tenancy.deletedAt),
+				isNull(tenancy_line.deletedAt),
+				isNull(tenancy_session.deletedAt),
+				lt(tenancy_session.starts_at, endsAt),
+				gt(tenancy_session.ends_at, startsAt),
+			),
+		)
+		.orderBy(asc(tenancy_session.starts_at));
+}
 
 /**
  * Find events that have manually-picked rooms (via event_room) overlapping the

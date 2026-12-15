@@ -259,7 +259,13 @@ export async function updateChurchEventAction(input) {
 				time_end: p.time_end,
 				starts_on: p.starts_on,
 				weeks: p.weeks,
+				...(definition.recurrence_rule?.ends_on ? { ends_on: definition.recurrence_rule.ends_on } : {}),
 			};
+	// Dates cancelled from the /assemble portal aren't on this form, so
+	// carry them over rather than quietly bringing them back.
+	if (definition.recurrence_rule?.skip_dates?.length) {
+		newRule.skip_dates = definition.recurrence_rule.skip_dates;
+	}
 	const ruleChanged =
 		JSON.stringify(definition.recurrence_rule) !== JSON.stringify(newRule);
 

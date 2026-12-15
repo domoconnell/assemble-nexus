@@ -11,6 +11,7 @@ export default async function PostLoginPage() {
 	const { roles } = await getUserAccess(session.user.id);
 
 	if (roles.includes("admin") || roles.includes("staff")) redirect("/admin");
+	if (roles.includes("church_admin") || roles.includes("church_booker")) redirect("/assemble");
 	if (roles.includes("hirer")) redirect("/my-bookings");
 	if (roles.includes("delegate")) redirect("/my-tickets");
 

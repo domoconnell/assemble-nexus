@@ -49,15 +49,22 @@ export async function listPublicRoomsForCalendar(venueId) {
  *
  * Always filtered to public rooms only - private rooms never leak here.
  * Pass `roomIds` to narrow further to a user-selected set.
+ *
+ * `audience: "church"` is the /assemble portal's view: every room
+ * (church use spans the private ones), every closure and every room-holding
+ * event, because church bookers need to see all that blocks a room.
+ * Church bookings carry their name and a link to manage them; hires stay
+ * "Booked" so no hirer is ever named outside Nexus admin.
  */
-export async function listPublicCalendarItemsInRange(venueId, start, end, { roomIds } = {}) {
+export async function listPublicCalendarItemsInRange(venueId, start, end, { roomIds, audience = "public" } = {}) {
 	const startIso = start.toISOString();
 	const endIso = end.toISOString();
 	const roomFilter = Array.isArray(roomIds) && roomIds.length > 0 ? roomIds : null;
+	const forChurch = audience === "church";
 
 	const publicRoomCondition = and(
-		eq(room.is_published, true),
-		eq(room.is_public, true),
+		forChurch ? sql`true` : eq(room.is_published, true),
+		forChurch ? sql`true` : eq(room.is_public, true),
 		isNull(room.deletedAt),
 		roomFilter ? inArray(room.id, roomFilter) : sql`true`,
 	);
@@ -192,7 +199,7 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 					and(
 						eq(room_blockout.venue_id, venueId),
 						eq(room_blockout.kind, "venue"),
-						eq(room_blockout.is_public, true),
+						forChurch ? sql`true` : eq(room_blockout.is_public, true),
 						isNull(room_blockout.deletedAt),
 						publicRoomCondition,
 						overlap(room_blockout.starts_at, room_blockout.ends_at),
@@ -207,6 +214,8 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 					id: event.id,
 					title: event.title,
 					slug: event.slug,
+					status: event.status,
+					visibility: event.visibility,
 					starts_at: event.starts_at,
 					ends_at: event.ends_at,
 					room_id: room.id,
@@ -218,8 +227,9 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 				.where(
 					and(
 						eq(event.venue_id, venueId),
-						eq(event.visibility, "public"),
-						eq(event.status, "published"),
+						forChurch
+							? inArray(event.status, ["draft", "pending_review", "published"])
+							: and(eq(event.visibility, "public"), eq(event.status, "published")),
 						isNull(event.deletedAt),
 						sql`${event.starts_at} is not null`,
 						sql`${event.ends_at} is not null`,
@@ -269,7 +279,9 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 			rooms: [{ room_id: r.room_id, room_name: r.room_name }],
 			starts_at: r.starts_at,
 			ends_at: r.ends_at,
-			title: tentative ? "External booking (pending)" : "External booking",
+			title: forChurch
+				? tentative ? "Booked (pending)" : "Booked"
+				: tentative ? "External booking (pending)" : "External booking",
 			tentative,
 		});
 	}
@@ -281,7 +293,7 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 			rooms: [{ room_id: r.room_id, room_name: r.room_name }],
 			starts_at: r.starts_at,
 			ends_at: r.ends_at,
-			title: "External booking",
+			title: forChurch ? "Booked" : "External booking",
 		});
 	}
 
@@ -295,8 +307,9 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 			source: "church",
 			starts_at: r.starts_at,
 			ends_at: r.ends_at,
-			title: "Church booking",
+			title: forChurch ? r.reason : "Church booking",
 			reason: r.reason,
+			href: forChurch ? `/assemble/bookings/${r.id}` : null,
 		})),
 	);
 
@@ -323,8 +336,9 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 				rooms: series.rooms,
 				starts_at: occ.starts_at,
 				ends_at: occ.ends_at,
-				title: "Church booking",
+				title: forChurch ? series.reason : "Church booking",
 				reason: series.reason,
+				href: forChurch ? `/assemble/bookings/${series.id}` : null,
 			});
 		}
 	}
@@ -336,7 +350,7 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 			source: "closure",
 			starts_at: r.starts_at,
 			ends_at: r.ends_at,
-			title: r.reason || "Unavailable",
+			title: forChurch ? "Closed" : r.reason || "Unavailable",
 		})),
 	);
 
@@ -347,8 +361,8 @@ export async function listPublicCalendarItemsInRange(venueId, start, end, { room
 			source: "event",
 			starts_at: r.starts_at,
 			ends_at: r.ends_at,
-			title: r.title,
-			href: r.slug ? `/events/${r.slug}` : null,
+			title: !forChurch || (r.visibility === "public" && r.status === "published") ? r.title : "Event",
+			href: r.slug && r.visibility === "public" && r.status === "published" ? `/events/${r.slug}` : null,
 		})),
 	);
 

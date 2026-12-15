@@ -22,6 +22,7 @@ import {
 	findConflictingSegments,
 	findConflictingEvents,
 	findConflictingBlockouts,
+	findConflictingTenancySessions,
 } from "@/db/queries/bookings.js";
 import {
 	sendEnquiryReceivedEmail,
@@ -184,7 +185,7 @@ export async function POST(request) {
 			const endsAt = new Date(seg.ends_at);
 			const expandedStart = new Date(startsAt.getTime() - buffer * 60000);
 			const expandedEnd = new Date(endsAt.getTime() + buffer * 60000);
-			const [foundBookings, foundEvents, foundBlockouts] = await Promise.all([
+			const [foundBookings, foundEvents, foundBlockouts, foundSessions] = await Promise.all([
 				findConflictingSegments({
 					roomId: seg.room_id,
 					startsAt: expandedStart,
@@ -200,11 +201,16 @@ export async function POST(request) {
 					startsAt: expandedStart,
 					endsAt: expandedEnd,
 				}),
+				findConflictingTenancySessions({
+					roomId: seg.room_id,
+					startsAt: expandedStart,
+					endsAt: expandedEnd,
+				}),
 			]);
-			if (foundBookings.length || foundEvents.length || foundBlockouts.length) {
+			if (foundBookings.length || foundEvents.length || foundBlockouts.length || foundSessions.length) {
 				conflicts.push({
 					segment: seg,
-					conflicts: [...foundBookings, ...foundEvents, ...foundBlockouts],
+					conflicts: [...foundBookings, ...foundEvents, ...foundBlockouts, ...foundSessions],
 				});
 			}
 		}

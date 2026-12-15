@@ -48,6 +48,8 @@ const roles = [
     { key: "finance", name: "Finance", description: "Finance reports and reconciliation." },
     { key: "hirer", name: "Hirer", description: "Booker portal access - manage own bookings and ticketed events." },
     { key: "delegate", name: "Delegate", description: "Ticket holder portal access - view own ticket orders." },
+    { key: "church_admin", name: "Church admin", description: "Church booking portal (/assemble): book rooms and manage church users." },
+    { key: "church_booker", name: "Church booker", description: "Church booking portal (/assemble): book rooms for church use." },
 ];
 
 const permissions = [

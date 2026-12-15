@@ -5,9 +5,18 @@
  *
  * Supported rules (the same shape the church-event form writes):
  *   { kind: "weekly", by_weekday: ["SU"], time_start: "07:00",
- *     time_end: "14:00", ends_on: null | "YYYY-MM-DD" }
+ *     time_end: "14:00", starts_on: "YYYY-MM-DD", ends_on: null | "YYYY-MM-DD" }
  *   { kind: "run", weekday: "TU", time_start: "19:00", time_end: "21:00",
- *     weeks: 6, starts_on: "YYYY-MM-DD" }
+ *     weeks: 6, starts_on: "YYYY-MM-DD", ends_on?: "YYYY-MM-DD" }
+ *
+ * Either kind may carry `skip_dates: ["YYYY-MM-DD", …]` - single dates
+ * cancelled out of the series (e.g. Christmas week), which every reader
+ * (calendar, clash checks, portal) drops here so none of them can forget.
+ * A run may also carry `ends_on`, set when its remaining weeks are cancelled.
+ *
+ * Times are London wall-clock: "08:00" is 08:00 in Europe/London in both
+ * GMT and BST. (They were read as UTC until Dec 2026, which put summer
+ * occurrences an hour late on the calendar.)
  *
  * Returning Date objects (not strings) so callers can do native time
  * comparisons against window bounds.
@@ -19,9 +28,54 @@ const WEEKDAY_INDEX = {
 
 export function expandRecurrence(rule, { from, until }) {
 	if (!rule) return [];
-	if (rule.kind === "weekly") return expandWeekly(rule, { from, until });
-	if (rule.kind === "run") return expandRun(rule, { from, until });
-	return [];
+	let out;
+	if (rule.kind === "weekly") out = expandWeekly(rule, { from, until });
+	else if (rule.kind === "run") out = expandRun(rule, { from, until });
+	else return [];
+	const skip = Array.isArray(rule.skip_dates) ? new Set(rule.skip_dates) : null;
+	if (!skip || skip.size === 0) return out;
+	return out.filter((o) => !skip.has(o.ymd));
+}
+
+/**
+ * Offset (in ms) of Europe/London at the given moment. Positive in BST,
+ * zero in GMT. Same approach as the tenancy schedule.
+ */
+function londonOffsetMs(at) {
+	const parts = new Intl.DateTimeFormat("en", {
+		timeZone: "Europe/London",
+		timeZoneName: "longOffset",
+	}).formatToParts(at);
+	const value = parts.find((p) => p.type === "timeZoneName")?.value ?? "GMT";
+	const m = value.match(/GMT([+-])(\d{2}):(\d{2})/);
+	if (!m) return 0;
+	return (m[1] === "+" ? 1 : -1) * (Number(m[2]) * 60 + Number(m[3])) * 60 * 1000;
+}
+
+/**
+ * The UTC instant at which London's clock reads `hm` on the calendar day
+ * `day` (a UTC-midnight Date standing for that London date).
+ */
+export function londonWallClock(day, hm) {
+	const [h, m] = String(hm || "00:00").split(":").map(Number);
+	const guess = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), h || 0, m || 0, 0);
+	return new Date(guess - londonOffsetMs(new Date(guess)));
+}
+
+function ymdOf(day) {
+	return day.toISOString().slice(0, 10);
+}
+
+function occurrence(day, rule) {
+	return {
+		starts_at: londonWallClock(day, rule.time_start),
+		ends_at: londonWallClock(day, rule.time_end),
+		ymd: ymdOf(day),
+	};
+}
+
+function dayOf(ymd) {
+	return new Date(`${ymd}T00:00:00Z`);
 }
 
 function expandWeekly(rule, { from, until }) {
@@ -29,29 +83,24 @@ function expandWeekly(rule, { from, until }) {
 		(rule.by_weekday || []).map((w) => WEEKDAY_INDEX[w]).filter((n) => n !== undefined),
 	);
 	if (targetWeekdays.size === 0) return [];
-	const [sh, sm] = String(rule.time_start || "00:00").split(":").map(Number);
-	const [eh, em] = String(rule.time_end || "00:00").split(":").map(Number);
 
-	// Honour the rule's optional ends_on, plus its starts_on (don't emit
-	// before the series begins, even if the requested window stretches
-	// further back).
-	const startsOn = rule.starts_on ? new Date(`${rule.starts_on}T00:00:00Z`) : null;
-	const endsOn = rule.ends_on ? new Date(`${rule.ends_on}T23:59:59Z`) : null;
-	const lower = startsOn && startsOn > from ? startsOn : from;
-	const upper = endsOn && endsOn < until ? endsOn : until;
+	// Walk London calendar days from a day before the window (a BST
+	// occurrence's UTC start can sit on the previous UTC day) and keep
+	// the occurrences that start inside it, honouring starts_on/ends_on.
+	const cursor = new Date(from);
+	cursor.setUTCHours(0, 0, 0, 0);
+	cursor.setUTCDate(cursor.getUTCDate() - 1);
+	if (rule.starts_on) {
+		const startsOn = dayOf(rule.starts_on);
+		if (startsOn > cursor) cursor.setTime(startsOn.getTime());
+	}
+	const lastDay = rule.ends_on ? dayOf(rule.ends_on) : null;
 
 	const out = [];
-	const cursor = new Date(lower);
-	cursor.setUTCHours(0, 0, 0, 0);
-	while (cursor <= upper) {
+	while (cursor <= until && (!lastDay || cursor <= lastDay)) {
 		if (targetWeekdays.has(cursor.getUTCDay())) {
-			const starts = new Date(cursor);
-			starts.setUTCHours(sh, sm ?? 0, 0, 0);
-			const ends = new Date(cursor);
-			ends.setUTCHours(eh, em ?? 0, 0, 0);
-			if (starts >= lower && starts <= upper) {
-				out.push({ starts_at: starts, ends_at: ends });
-			}
+			const occ = occurrence(cursor, rule);
+			if (occ.starts_at >= from && occ.starts_at <= until) out.push(occ);
 		}
 		cursor.setUTCDate(cursor.getUTCDate() + 1);
 	}
@@ -60,25 +109,18 @@ function expandWeekly(rule, { from, until }) {
 
 function expandRun(rule, { from, until }) {
 	const weekday = WEEKDAY_INDEX[rule.weekday];
-	if (weekday === undefined) return [];
-	const startsOn = new Date(`${rule.starts_on}T00:00:00Z`);
-	const [sh, sm] = String(rule.time_start || "00:00").split(":").map(Number);
-	const [eh, em] = String(rule.time_end || "00:00").split(":").map(Number);
+	if (weekday === undefined || !rule.starts_on) return [];
 	const weeks = Math.max(0, Math.min(104, Number(rule.weeks) || 0));
-	const out = [];
-	const cursor = new Date(startsOn);
-	cursor.setUTCHours(0, 0, 0, 0);
+	const lastDay = rule.ends_on ? dayOf(rule.ends_on) : null;
+	const cursor = dayOf(rule.starts_on);
 	while (cursor.getUTCDay() !== weekday) {
 		cursor.setUTCDate(cursor.getUTCDate() + 1);
 	}
+	const out = [];
 	for (let i = 0; i < weeks; i++) {
-		const starts = new Date(cursor);
-		starts.setUTCHours(sh, sm ?? 0, 0, 0);
-		const ends = new Date(cursor);
-		ends.setUTCHours(eh, em ?? 0, 0, 0);
-		if (starts >= from && starts <= until) {
-			out.push({ starts_at: starts, ends_at: ends });
-		}
+		if (lastDay && cursor > lastDay) break;
+		const occ = occurrence(cursor, rule);
+		if (occ.starts_at >= from && occ.starts_at <= until) out.push(occ);
 		cursor.setUTCDate(cursor.getUTCDate() + 7);
 	}
 	return out;

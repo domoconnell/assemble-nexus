@@ -11,6 +11,7 @@ import { event } from "@/db/schema/entities/event.js";
 import {
 	findConflictingSegments,
 	findConflictingEvents,
+	findConflictingTenancySessions,
 	listBookingSegments,
 	listBookingPayments,
 	insertBookingPayments,
@@ -88,7 +89,7 @@ export async function approveBookingAction(input) {
 			const buf = bufferByRoom.get(seg.room_id) ?? 0;
 			const expandedStart = new Date(new Date(seg.starts_at).getTime() - buf * 60000);
 			const expandedEnd = new Date(new Date(seg.ends_at).getTime() + buf * 60000);
-			const [foundBookings, foundEvents] = await Promise.all([
+			const [foundBookings, foundEvents, foundSessions] = await Promise.all([
 				findConflictingSegments({
 					roomId: seg.room_id,
 					startsAt: expandedStart,
@@ -100,12 +101,20 @@ export async function approveBookingAction(input) {
 					startsAt: expandedStart,
 					endsAt: expandedEnd,
 				}),
+				findConflictingTenancySessions({
+					roomId: seg.room_id,
+					startsAt: expandedStart,
+					endsAt: expandedEnd,
+				}),
 			]);
 			if (foundBookings.length) {
 				throw new Error("Cannot approve - another booking now conflicts with this one.");
 			}
 			if (foundEvents.length) {
 				throw new Error("Cannot approve - an event now uses one of these rooms.");
+			}
+			if (foundSessions.length) {
+				throw new Error("Cannot approve - a regular hirer's session uses one of these rooms.");
 			}
 		}
 	}
@@ -664,7 +673,7 @@ export async function addRecurringSegmentsAction(input) {
 	for (const occ of occurrences) {
 		const expandedStart = new Date(occ.starts_at.getTime() - bufferMs);
 		const expandedEnd = new Date(occ.ends_at.getTime() + bufferMs);
-		const [conflictsBookings, conflictsEvents, conflictsBlockouts] = await Promise.all([
+		const [conflictsBookings, conflictsEvents, conflictsBlockouts, conflictsSessions] = await Promise.all([
 			findConflictingSegments({
 				roomId: template.room_id,
 				startsAt: expandedStart,
@@ -681,8 +690,13 @@ export async function addRecurringSegmentsAction(input) {
 				startsAt: expandedStart,
 				endsAt: expandedEnd,
 			}),
+			findConflictingTenancySessions({
+				roomId: template.room_id,
+				startsAt: expandedStart,
+				endsAt: expandedEnd,
+			}),
 		]);
-		if (conflictsBookings.length || conflictsEvents.length || conflictsBlockouts.length) {
+		if (conflictsBookings.length || conflictsEvents.length || conflictsBlockouts.length || conflictsSessions.length) {
 			skipped.push({ starts_at: occ.starts_at, ends_at: occ.ends_at });
 		} else {
 			accepted.push(occ);

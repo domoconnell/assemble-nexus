@@ -1,6 +1,6 @@
 "use client";
 
-import { groupItemsByDay, pad, timeFmt, KIND_DOT } from "./_helpers";
+import { groupItemsByDay, pad, timeFmt, KIND_DOT } from "./helpers";
 import {
 	Tooltip,
 	TooltipContent,
